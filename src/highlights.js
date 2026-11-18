@@ -1,3 +1,60 @@
+export function sameAnchor(a, b) {
+  if (a.text !== b.text || a.doc !== b.doc || (a.chat || null) !== (b.chat || null)) return false;
+  if (a.chat ? (a.messageIndex != null && b.messageIndex != null && a.messageIndex !== b.messageIndex) : a.page !== b.page) return false;
+  return a.start == null || b.start == null || a.start === b.start;
+}
+
+// Split at every start/end so clicking a shared part returns every matching quote.
+export function highlightSegments(text, offset, ranges, choicesById) {
+  const end = offset + text.length;
+  const hits = ranges.filter((r) => r.start < end && r.end > offset);
+  const edges = [...new Set([offset, end, ...hits.flatMap((r) =>
+    [Math.max(offset, r.start), Math.min(end, r.end)])])].sort((a, b) => a - b);
+  return edges.slice(1).map((to, index) => {
+    const from = edges[index];
+    const active = hits.filter((r) => r.start < to && r.end > from);
+    const ids = active.map((r) => r.id);
+    const part = {text: text.slice(from - offset, to - offset), ids};
+    // A text node or PDF glyph span may end in the middle of the same overlap.
+    if (ids.length && (active.some((r) => r.end === to) || ranges.some((r) => r.start === to))) {
+      const count = ids.reduce((total, id) => total + (choicesById?.get(id)?.length || 1), 0);
+      if (count > 1) part.count = count;
+    }
+    return part;
+  });
+}
+
+export function highlightChoicesById(marks, chats) {
+  const available = new Map(chats.filter((c) => !c.trash).map((c) => [c.id, c]));
+  const chatIds = new Map(marks.map((mark) => [mark.id, new Set(mark.chats)]));
+  for (const chat of available.values()) {
+    for (const message of chat.messages) {
+      for (const ref of message.refs || []) chatIds.get(ref.id)?.add(chat.id);
+    }
+  }
+  return new Map(marks.map((mark) => {
+    const choices = [];
+    for (const id of chatIds.get(mark.id)) {
+      if (available.has(id)) choices.push({mark, chat: available.get(id)});
+    }
+    if (!choices.length) choices.push({mark, chat: null});
+    return [mark.id, choices];
+  }));
+}
+
+export function conversationSubtree(chats, roots) {
+  const children = new Map();
+  for (const chat of chats) {
+    if (!children.has(chat.parent)) children.set(chat.parent, []);
+    children.get(chat.parent).push(chat.id);
+  }
+  const ids = new Set(roots);
+  for (const id of ids) {
+    for (const child of children.get(id) || []) ids.add(child);
+  }
+  return ids;
+}
+
 // Offsets refer to the original document's text nodes, not rendered markup.
 export function captureTextAnchor(root, selection) {
   if (!selection?.rangeCount) return null;

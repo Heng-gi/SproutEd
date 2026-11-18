@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -40,7 +40,7 @@ import {
   Minimize2,
   Minus,
   Network,
-  Orbit,
+  Languages,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -100,7 +100,7 @@ const Icons = {
   Minimize2,
   Minus,
   Network,
-  Orbit,
+  Languages,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -125,7 +125,13 @@ import "@fontsource/geist/latin-500.css";
 import "@fontsource/geist/latin-600.css";
 import { seed, uid, questions } from "./data";
 import { HighlightedDocument } from "./HighlightedDocument";
-import { captureTextAnchor } from "./highlights";
+import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
+import { HighlightDetails } from "./HighlightDetails";
+import { WorkspaceSearch } from "./WorkspaceSearch";
+import { PdfReader } from "./PdfReader";
+import { useLanguage } from "./language";
+import brandLogo from "./assets/logo.svg?inline";
+import {defaultThemeColor} from "./theme";
 function I({ name = "Circle", size = 20 }) {
   const C = Icons[name] || Icons.Circle;
   return <C size={size} strokeWidth={1.7} aria-hidden="true" />;
@@ -164,11 +170,14 @@ function Empty({ title, children }) {
   );
 }
 function Dialog({ title, children, close }) {
+  const {t: tr} = useLanguage();
   const r = useRef();
   useEffect(() => {
     const last = document.activeElement;
-    r.current.showModal();
-    return () => last?.focus();
+    const dialog = r.current;
+    dialog.showModal();
+    dialog.querySelector('input[type="search"]')?.focus();
+    return () => { dialog.close(); last?.focus(); };
   }, []);
   return (
     <dialog
@@ -181,7 +190,7 @@ function Dialog({ title, children, close }) {
     >
       <div className="modal-head">
         <h2>{title}</h2>
-        <IB name="X" label="Close dialog" onClick={close} />
+        <IB name="X" label={tr("Close dialog")} onClick={close} />
       </div>
       {children}
     </dialog>
@@ -197,6 +206,7 @@ function stored() {
   }
 }
 export function App() {
+  const { t: tr, display, aliases, language, toggleLanguage } = useLanguage();
   const [db, setDb] = useState(stored),
     [route, setRoute] = useState(location.hash.slice(1) || "home"),
     [course, setCourse] = useState("parallel");
@@ -225,11 +235,23 @@ export function App() {
     [checked, Check] = useState(false),
     [version, V] = useState(0),
     [undo, U] = useState(null),
-    [urls, URLs] = useState({});
-  const [sourceMode, ShowSource] = useState(false);
+    [uploadedFiles, setUploadedFiles] = useState({});
+  const [sourceView, setSourceView] = useState(null);
+  const [pendingChat, setPendingChat] = useState(null);
+  const [motion, setMotion] = useState("");
   function C(id) {
+    if (id !== chatId) {
+      const target = db.chats.find((item) => item.id === id);
+      const currentDepth = path(chat).length;
+      const targetDepth = path(target).length;
+      setMotion(targetDepth > currentDepth ? "deeper" : targetDepth < currentDepth ? "back" : "");
+      setPendingChat(null);
+      SD("");
+      SR([]);
+      SS(null);
+    }
     rawC(id);
-    ShowSource(false);
+    setSourceView(null);
   }
   const timer = useRef(),
     split = useRef(),
@@ -247,10 +269,15 @@ export function App() {
     ),
     ks = db.knowledge.filter((x) => x.course === c.id && !x.merged);
   const doc = db.documents.find((x) => x.id === docId),
-    chat = db.chats.find((x) => x.id === chatId && !x.trash),
-    parent = sourceMode ? null : db.chats.find((x) => x.id === chat?.parent),
+    chat = (pendingChat && pendingChat.id === chatId ? pendingChat : null) ||
+      db.chats.find((x) => x.id === chatId && !x.trash),
+    parent = sourceView?.doc ? null : db.chats.find((x) => x.id === (sourceView?.chat || chat?.parent)),
     versions = db.summaries[c.id] || [],
     summary = versions[Math.min(version, versions.length - 1)];
+  const documentMarks = useMemo(() => db.highlights.filter((h) =>
+    h.doc === doc?.id && h.page === doc?.page && !h.chat), [db.highlights, doc?.id, doc?.page]);
+  const highlightChoices = useMemo(() => highlightChoicesById(db.highlights, db.chats), [db.highlights, db.chats]);
+  const themeColor = /^#[\da-f]{6}$/i.test(db.settings.accent) ? db.settings.accent : defaultThemeColor;
   const nav = [
     ["overview", "LayoutDashboard", "Overview"],
     ["documents", "Files", "Documents"],
@@ -271,6 +298,9 @@ export function App() {
     timer.current = setTimeout(() => T(""), 4000);
   }
   function go(r) {
+    if (r !== "workspace" && pendingChat) {
+      C(pendingChat.parent || null);
+    }
     location.hash = r;
     setRoute(r);
     Q("");
@@ -283,6 +313,15 @@ export function App() {
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
   }, []);
+  useEffect(() => {
+    if (route !== "workspace" && pendingChat) {
+      rawC(pendingChat.parent || null);
+      setPendingChat(null);
+      SD("");
+      SR([]);
+      SS(null);
+    }
+  }, [route, pendingChat]);
   useEffect(() => {
     try {
       localStorage.setItem("learning-v1", JSON.stringify(db));
@@ -303,16 +342,16 @@ export function App() {
         "--body-size",
         db.settings.fontSize + "px",
       );
+      document.documentElement.style.setProperty("--accent", themeColor);
     };
     f();
     m.addEventListener("change", f);
     return () => m.removeEventListener("change", f);
-  }, [db.settings]);
+  }, [db.settings.theme, db.settings.fontSize, themeColor]);
   useEffect(() => {
     const f = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
-        Q("");
         M({ type: "search" });
       }
     };
@@ -344,18 +383,18 @@ export function App() {
     go("workspace");
   }
   function source(id, page) {
-    ShowSource(true);
     const d = db.documents.find((x) => x.id === id && !x.trash);
     if (!d) return notify("Source unavailable");
+    setSourceView({doc: id});
     D(id);
     update((s) => (s.documents.find((x) => x.id === id).page = page));
     SFocus("split");
     SM("document");
-    notify(`Opened ${d.name}, page ${page}`);
+    notify(tr("Opened {name}, page {page}", {name: d.name, page}));
   }
-  function openChat(id) {
+  function openChat(id, t = db.chats.find((x) => x.id === id)) {
+    if (!t) return;
     M(null);
-    const t = db.chats.find((x) => x.id === id);
     C(id);
     setCourse(t.course);
     D(t.doc);
@@ -365,10 +404,28 @@ export function App() {
     SFocus("split");
     go("workspace");
   }
+  function openHighlight(ids) {
+    SS(null);
+    M({type: "highlight", ids});
+  }
+  function openCitedChat(target, passage) {
+    openChat(target.id, target);
+    if (passage.chat && passage.chat !== target.id) setSourceView({chat: passage.chat});
+    if (passage.doc) {
+      D(passage.doc);
+      if (!passage.chat) {
+        setSourceView({doc: passage.doc});
+        update((s) => {
+          const record = s.documents.find((d) => d.id === passage.doc);
+          if (record) record.page = passage.page || 1;
+        });
+      }
+    }
+  }
   function newChat(
     document = docId,
     parentId = null,
-    title = "New conversation",
+    title = tr("New conversation"),
   ) {
     D(document);
     const id = uid();
@@ -399,56 +456,81 @@ export function App() {
     }
     return l;
   }
-  function select(e, origin) {
+  function select(e, origin, messageIndex, root = e.currentTarget) {
     if (e.target.closest("button,input,textarea")) return;
     const selection = window.getSelection();
-    const anchor = captureTextAnchor(e.currentTarget, selection);
-    if (!anchor || anchor.text.length < 3) return;
+    const anchor = captureTextAnchor(root, selection);
+    if (!anchor) return SS(null);
     const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const sourceChat = origin === "doc" ? null : db.chats.find((item) => item.id === origin);
     SS({
       ...anchor,
-      doc: docId,
+      doc: sourceChat ? sourceChat.doc : docId,
       page: doc?.page || 1,
       chat: origin === "doc" ? null : origin,
-      left: Math.max(72, Math.min(rect.left, innerWidth - 330)),
+      messageIndex,
+      left: Math.max(8, Math.min(rect.left, innerWidth - 330)),
       top: Math.max(90, rect.top - 55),
     });
   }
   function useSelection(action, sel = selection) {
     if (!sel) return;
-    const old = db.highlights.find(
-        (h) => h.text === sel.text && h.doc === sel.doc && h.page === sel.page
-          && (h.chat || null) === (sel.chat || null)
-          && (h.start === undefined || sel.start === undefined || h.start === sel.start),
-      ),
-      id = old?.id || uid();
-    if (!old) update((s) => s.highlights.push({ id, ...sel, chats: [] }));
+    const old = db.highlights.find((h) => sameAnchor(h, sel));
+    const id = old?.id || refs.find((r) => sameAnchor(r, sel))?.id || uid();
+    const {left, top, chats: linkedChats, ...anchor} = sel;
+    const ref = {...anchor, id};
     if (action === "highlight") {
+      if (!old) update((s) => s.highlights.push({ ...ref, chats: [] }));
       SS(null);
       window.getSelection()?.removeAllRanges();
       return notify("Highlight saved");
     }
-    let target = chatId;
-    if (action === "branch")
-      target = newChat(sel.doc, sel.chat, sel.text.slice(0, 44));
-    else if (!chat) target = newChat(sel.doc);
-    SR((p) => (p.some((r) => r.id === id) ? p : [...p, { id, ...sel }]));
-    update((s) => {
-      const h = s.highlights.find((h) => h.id === id);
-      if (h && !h.chats.includes(target)) h.chats.push(target);
-    });
+    if (action === "branch" || !chat) {
+      const next = {
+        id: uid(), course: c.id, doc: sel.doc,
+        parent: action === "branch" ? sel.chat : null,
+        title: sel.text.slice(0, 44), messages: [],
+      };
+      C(next.id);
+      setPendingChat(next);
+      setMotion(next.parent ? "deeper" : "");
+      SR([ref]);
+      SM("chat");
+      SFocus("split");
+      go("workspace");
+    } else {
+      SR((p) => p.some((r) => r.id === id) ? p : [...p, ref]);
+      SM("chat");
+    }
     SS(null);
     window.getSelection()?.removeAllRanges();
   }
   function send() {
-    if (!draft.trim() && !refs.length) return;
-    const text = draft.trim() || "Explain the selected passages.",
-      id = chat?.id || newChat();
+    if (busy || (!draft.trim() && !refs.length)) return;
+    const text = draft.trim() || tr("Explain the selected passages."),
+      id = chat?.id || uid();
+    const newConversation = pendingChat?.id === id ? pendingChat : {
+      id, course: c.id, doc: docId, parent: null, title: text.slice(0, 48), messages: [],
+    };
+    if (!chat) C(id);
     update((s) => {
-      const t = s.chats.find((x) => x.id === id);
+      let t = s.chats.find((x) => x.id === id);
+      if (!t) {
+        t = {...newConversation, messages: []};
+        s.chats.push(t);
+      }
+      for (const ref of refs) {
+        let h = s.highlights.find((item) => item.id === ref.id);
+        if (!h) {
+          h = {...ref, chats: []};
+          s.highlights.push(h);
+        }
+        if (!h.chats.includes(id)) h.chats.push(id);
+      }
       if (!t.messages.length) t.title = text.slice(0, 48);
       t.messages.push({ role: "user", text, refs });
     });
+    setPendingChat(null);
     SD("");
     SR([]);
     Busy(true);
@@ -479,14 +561,16 @@ export function App() {
     if (!fs.length) return notify("Choose PDF, PPT, or PPTX files.");
     fs.forEach((f) => {
       const id = uid();
-      URLs((o) => ({ ...o, [id]: URL.createObjectURL(f) }));
+      if (/\.pdf$/i.test(f.name)) setUploadedFiles((files) => ({ ...files, [id]: f }));
       update((s) =>
         s.documents.unshift({
           id,
           course: c.id,
           name: f.name,
+          originalName: f.name,
+          bytes: f.size,
           type: f.name.split(".").pop().toUpperCase(),
-          pages: 1,
+          pages: null,
           page: 1,
           folder: "Uncategorized",
           opened: "Today",
@@ -495,26 +579,14 @@ export function App() {
       );
     });
     M(null);
-    notify("Files added for local preview. Parsing is not connected.");
+    notify("Files added to this course.");
   }
   function archive(kind, id) {
     update((s) => {
       s[kind].find((x) => x.id === id).archived = true;
       if (kind === "chats") {
-        const ids = new Set([id]);
-        let changed = true;
-        while (changed) {
-          changed = false;
-          s.chats.forEach((t) => {
-            if (ids.has(t.parent) && !ids.has(t.id)) {
-              ids.add(t.id);
-              changed = true;
-            }
-          });
-        }
-        s.chats.forEach((t) => {
-          if (ids.has(t.id)) t.archived = true;
-        });
+        const ids = conversationSubtree(s.chats, [id]);
+        s.chats.forEach((chat) => {if (ids.has(chat.id)) chat.archived = true;});
       }
     });
     M(null);
@@ -533,23 +605,9 @@ export function App() {
           .forEach((x) => (x.trash = true));
         s.chats.filter((x) => x.course === id).forEach((x) => (x.trash = true));
       }
-      const ids = new Set(
-        kind === "chats"
-          ? [id]
-          : kind === "documents" && include
-            ? s.chats.filter((x) => x.doc === id).map((x) => x.id)
-            : [],
-      );
-      let change = true;
-      while (change) {
-        change = false;
-        s.chats.forEach((x) => {
-          if (ids.has(x.parent) && !ids.has(x.id)) {
-            ids.add(x.id);
-            change = true;
-          }
-        });
-      }
+      const roots = kind === "chats" ? [id] : kind === "documents" && include
+        ? s.chats.filter((chat) => chat.doc === id).map((chat) => chat.id) : [];
+      const ids = conversationSubtree(s.chats, roots);
       s.chats.forEach((x) => {
         if (ids.has(x.id)) x.trash = true;
       });
@@ -583,6 +641,9 @@ export function App() {
       {action}
     </div>
   );
+  function folderName(name) {
+    return ["All", "All folders", "Uncategorized", ...seed.folders].includes(name) ? tr(name) : name;
+  }
   function docRows(items) {
     return items.length ? (
       <div className={grid ? "document-grid" : "document-list"}>
@@ -598,64 +659,76 @@ export function App() {
               <div>
                 <strong>{d.name}</strong>
                 <span>
-                  {d.type} · {d.pages} {d.type === "PDF" ? "pages" : "slides"} ·{" "}
-                  {d.folder}
+                  {d.type} · {d.pages ? d.pages + " " + tr(d.type === "PDF" ? "pages" : "slides") + " · " : ""}
+                  {folderName(d.folder)}
                 </span>
               </div>
             </button>
-            <span className="doc-time">{d.opened}</span>
+            <span className="doc-time">{tr(d.opened)}</span>
             <B
               icon="MessageCircle"
+              aria-label={tr("Show related conversations") + " · " + d.name}
               onClick={() => M({ type: "doc-chats", id: d.id })}
             >
-              {chats.filter((t) => t.doc === d.id && !t.parent).length}
+              {chats.filter((t) => t.doc === d.id).length}
             </B>
             <IB
               name="Ellipsis"
-              label={`Options for ${d.name}`}
+              label={tr("Options for {name}", {name: d.name})}
               onClick={() => M({ type: "doc-menu", id: d.id })}
             />
           </div>
         ))}
       </div>
     ) : (
-      <Empty title="No documents here">
-        Try another filter, or add a document.
+      <Empty title={tr("No documents here")}>
+        {tr("Try another filter, or add a document.")}
       </Empty>
     );
   }
-  function chatRows(items) {
-    return (
-      <div className="list">
-        {items.map((t) => (
+  function chatRows(items, hierarchical = false) {
+    function row(t) {
+      return (
           <div className="list-row" key={t.id}>
-            <button className="row-main" onClick={() => openChat(t.id)}>
+            <button className="row-main" aria-current={hierarchical && chatId === t.id ? "page" : undefined} onClick={() => openChat(t.id)}>
               <I name={t.parent ? "GitBranch" : "MessageCircle"} />
               <div>
-                <strong>{t.title}</strong>
+                <strong>{display(t, "title")}</strong>
                 <span>
                   {db.documents.find((d) => d.id === t.doc)?.name ||
-                    "Course Assistant"}
-                  {t.parent ? " · Branch" : ""}
+                    tr("Course Assistant")}
+                  {t.parent ? tr(" · Branch") : ""}
                 </span>
               </div>
             </button>
             <IB
               name="Ellipsis"
-              label={`Options for ${t.title}`}
+              label={tr("Options for {name}", {name: display(t, "title")})}
               onClick={() => M({ type: "chat-menu", id: t.id })}
             />
           </div>
-        ))}
-      </div>
-    );
+      );
+    }
+    if (!hierarchical) return <div className="list">{items.map(row)}</div>;
+    const children = new Map();
+    const ids = new Set(items.map((t) => t.id));
+    for (const t of items) {
+      const parentId = ids.has(t.parent) ? t.parent : null;
+      if (!children.has(parentId)) children.set(parentId, []);
+      children.get(parentId).push(t);
+    }
+    function branch(t) {
+      const sub = children.get(t.id);
+      return <li key={t.id}>{row(t)}{sub && <ul>{sub.map(branch)}</ul>}</li>;
+    }
+    return <ul className="conversation-tree">{(children.get(null) || []).map(branch)}</ul>;
   }
   function messages(t) {
     return (
-      <div className="messages" onMouseUp={(e) => select(e, t.id)}>
+      <div className="messages">
         {!t.messages.length && (
-          <Empty title="Where would you like to begin?">
-            Ask a question, or select a passage in your document.
+          <Empty title={tr("Where would you like to begin?")}>
+            {tr("Ask a question, or select a passage in your document.")}
           </Empty>
         )}
         {t.messages.map((m, i) => (
@@ -664,6 +737,13 @@ export function App() {
               {m.refs?.map((r, j) => (
                 <blockquote key={j}>{r.text}</blockquote>
               ))}
+              <HighlightedDocument as="div" className="message-body" choicesById={highlightChoices}
+                highlights={db.highlights.filter((h) => h.chat === t.id &&
+                  (h.messageIndex === i || (h.messageIndex == null &&
+                    t.messages.findIndex((item) => item.text.includes(h.text)) === i)))}
+                onOpenHighlight={openHighlight}
+                onMouseUp={(e) => select(e, t.id, i)}
+                onKeyUp={(e) => {if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, t.id, i);}}>
               {m.text
                 .split("\n\n")
                 .map((p, j) =>
@@ -673,6 +753,7 @@ export function App() {
                     <p key={j}>{p}</p>
                   ),
                 )}
+              </HighlightedDocument>
               {m.role === "assistant" && (
                 <>
                   <div className="sources">
@@ -680,15 +761,15 @@ export function App() {
                       <button key={j} onClick={() => source(s.doc, s.page)}>
                         <I name="FileText" size={15} />
                         {db.documents.find((d) => d.id === s.doc)?.name ||
-                          "Source unavailable"}{" "}
-                        · p.{s.page}
+                          tr("Source unavailable")}{" "}
+                        {tr("· page {page}", {page: s.page})}
                       </button>
                     ))}
                   </div>
                   <div className="message-tools">
                     <IB
                       name="Copy"
-                      label="Copy response"
+                      label={tr("Copy response")}
                       onClick={() =>
                         navigator.clipboard
                           ?.writeText(m.text)
@@ -700,7 +781,10 @@ export function App() {
                       className="quiet"
                       onClick={() =>
                         useSelection("branch", {
-                          text: m.text.slice(0, 220),
+                          text: m.text.split("\n\n")[0].slice(0, 220),
+                          start: 0,
+                          end: Math.min(m.text.split("\n\n")[0].length, 220),
+                          messageIndex: i,
                           doc: t.doc,
                           page: doc?.page || 1,
                           chat: t.id,
@@ -708,7 +792,7 @@ export function App() {
                       }
                     >
                       <I name="GitBranch" size={16} />
-                      Explore a branch
+                      {tr("Explore a branch")}
                     </button>
                   </div>
                 </>
@@ -722,26 +806,48 @@ export function App() {
   function paper() {
     if (!doc)
       return (
-        <Empty title="Sources alongside your thinking">
-          Open a reference to read the document here.
+        <Empty title={tr("Sources alongside your thinking")}>
+          {tr("Open a reference to read the document here.")}
         </Empty>
       );
     if (!doc.demo)
-      return doc.type === "PDF" && urls[doc.id] ? (
-        <iframe className="pdf-frame" title={doc.name} src={urls[doc.id]} />
+      return doc.type === "PDF" && uploadedFiles[doc.id] ? (
+        <PdfReader key={doc.id} file={uploadedFiles[doc.id]} page={doc.page}
+          zoom={zoom} highlights={documentMarks} choicesById={highlightChoices} t={tr}
+          onPages={(count) => {
+            if (doc.pages !== count) update((s) => {
+              const record = s.documents.find((d) => d.id === doc.id);
+              if (record) { record.pages = count; record.page = Math.min(record.page, count); }
+            });
+          }}
+          onSelect={(e, layer) => select(e, "doc", undefined, layer)}
+          onHighlight={openHighlight} />
       ) : (
         <Empty title={doc.name}>
           {doc.type === "PDF"
-            ? "Reselect your file to preview it after a refresh."
-            : "PPT/PPTX rendering needs a conversion service. The file has been added to your document list."}
-          <B onClick={() => file.current.click()}>Choose a file</B>
+            ? tr("Reselect your file to preview it after a refresh.")
+            : tr("PPT/PPTX rendering needs a conversion service. The file has been added to your document list.")}
+          {doc.type === "PDF" && <label className="btn pdf-reselect">
+            {tr("Choose the original PDF")}
+            <input type="file" accept="application/pdf,.pdf" onChange={(e) => {
+              const selected = e.target.files[0];
+              if (!selected) return;
+              if (selected.name !== (doc.originalName || doc.name) || (doc.bytes && selected.size !== doc.bytes)) {
+                notify("Choose the same PDF to restore its annotations.");
+                e.target.value = "";
+                return;
+              }
+              setUploadedFiles((files) => ({...files, [doc.id]: selected}));
+            }} />
+          </label>}
         </Empty>
       );
     const mpi = ["mpi", "mpi2"].includes(doc.id);
     return (
       <HighlightedDocument
-        highlights={db.highlights.filter(h => h.doc === doc.id && h.page === doc.page && !h.chat)}
-        onOpenHighlight={id => M({type: "highlight", id})}
+        highlights={documentMarks}
+        choicesById={highlightChoices}
+        onOpenHighlight={openHighlight}
         className="paper"
         style={{ fontSize: zoom / 100 + "em" }}
         onMouseUp={(e) => select(e, "doc")}
@@ -831,17 +937,17 @@ export function App() {
     return (
       <div className="page home-page">
         {heading(
-          "YOUR LEARNING SPACE",
-          "A little more understanding, every day.",
-          "Pick up where you left off, or start something new.",
+          tr("YOUR LEARNING SPACE"),
+          tr("A little more understanding, every day."),
+          tr("Pick up where you left off, or start something new."),
           <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
-            New course
+            {tr("New course")}
           </B>,
         )}
         <div className="section-title">
-          <h2>My courses</h2>
+          <h2>{tr("My courses")}</h2>
           <span>
-            {db.courses.filter((x) => !x.trash && !x.archived).length} courses
+            {db.courses.filter((x) => !x.trash && !x.archived).length} {tr("courses")}
           </span>
         </div>
         <div className="course-grid">
@@ -855,7 +961,7 @@ export function App() {
                   </span>
                   <IB
                     name="Ellipsis"
-                    label={`Options for ${x.name}`}
+                    label={tr("Options for {name}", {name: display(x, "name")})}
                     onClick={() => M({ type: "course-menu", id: x.id })}
                   />
                 </div>
@@ -863,14 +969,14 @@ export function App() {
                   className="course-card-body"
                   onClick={() => switchCourse(x.id)}
                 >
-                  <h2>{x.name}</h2>
-                  <p>{x.description}</p>
+                  <h2>{display(x, "name")}</h2>
+                  <p>{display(x, "description")}</p>
                   <div>
                     {
                       db.documents.filter((d) => d.course === x.id && !d.trash)
                         .length
                     }{" "}
-                    documents
+                    {tr("documents")}
                     <I name="ArrowUpRight" size={19} />
                   </div>
                 </button>
@@ -879,25 +985,25 @@ export function App() {
         </div>
         <section className="section">
           <div className="section-title">
-            <h2>Continue learning</h2>
-            <span>Recently opened</span>
+            <h2>{tr("Continue learning")}</h2>
+            <span>{tr("Recently opened")}</span>
           </div>
           <button className="continue-row" onClick={() => openDoc("mpi")}>
             <span className="file-icon">
               <I name="FileText" size={26} />
             </span>
             <div>
-              <h3>MPI collective communication</h3>
-              <p>Parallel Programming · 6_MPI.pdf, page 32</p>
+              <h3>{tr("MPI collective communication")}</h3>
+              <p>{tr("Parallel Programming · 6_MPI.pdf, page 32")}</p>
             </div>
             <span className="resume">
-              Continue
+              {tr("Continue")}
               <I name="ArrowRight" size={18} />
             </span>
           </button>
         </section>
         <section className="section">
-          <h2>Recent activity</h2>
+          <h2>{tr("Recent activity")}</h2>
           {[
             "Explored uneven message sizes",
             "Opened 7_pthreads.pdf",
@@ -911,8 +1017,8 @@ export function App() {
               }
             >
               <I name={i === 1 ? "FileText" : "MessageCircle"} />
-              <span>{t}</span>
-              <span className="muted">{i ? "Yesterday" : "Today"}</span>
+              <span>{tr(t)}</span>
+              <span className="muted">{i ? tr("Yesterday") : tr("Today")}</span>
               <I name="ArrowUpRight" size={18} />
             </button>
           ))}
@@ -924,35 +1030,34 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          "COURSE OVERVIEW",
-          c.name,
-          c.description,
+          tr("COURSE OVERVIEW"),
+          display(c, "name"),
+          display(c, "description"),
           <IB
             name="Ellipsis"
-            label="Course options"
+            label={tr("Course options")}
             onClick={() => M({ type: "course-menu", id: c.id })}
           />,
         )}
         <div className="overview-line">
           <span>
-            <strong>{docs.length}</strong> documents
+            <strong>{docs.length}</strong> {tr("documents")}
           </span>
           <span>
-            <strong>{ks.length}</strong> knowledge points
+            <strong>{ks.length}</strong> {tr("knowledge points")}
           </span>
           <span>
-            {db.practice.filter((p) => p.course === c.id).length} practice
-            sessions
+            {db.practice.filter((p) => p.course === c.id).length} {tr("practice sessions")}
           </span>
         </div>
         <section className="summary-preview">
           <div className="section-title">
-            <h2>Everything starts to connect.</h2>
+            <h2>{tr("Everything starts to connect.")}</h2>
             <I name="Sparkles" size={22} />
           </div>
           <p>
-            {summary?.text ||
-              "Add course materials to begin building your course summary."}
+            {display(summary, "text") ||
+              tr("Add course materials to begin building your course summary.")}
           </p>
           <div className="summary-topics">
             {ks.slice(0, 3).map((k) => (
@@ -960,20 +1065,20 @@ export function App() {
                 key={k.id}
                 onClick={() => M({ type: "knowledge", id: k.id })}
               >
-                {k.name}
+                {display(k, "name")}
                 <I name="ArrowUpRight" size={15} />
               </button>
             ))}
           </div>
           <div className="summary-bottom">
             <button className="link" onClick={() => go("summary")}>
-              View full summary <I name="ArrowRight" size={17} />
+              {tr("View full summary")} <I name="ArrowRight" size={17} />
             </button>
-            <span>{versions.length} saved versions</span>
+            <span>{versions.length} {tr("saved versions")}</span>
           </div>
         </section>
         <section className="section">
-          <h2>Continue learning</h2>
+          <h2>{tr("Continue learning")}</h2>
           {docs[0] ? (
             <button
               className="continue-row"
@@ -984,23 +1089,21 @@ export function App() {
               </span>
               <div>
                 <h3>{docs[0].name}</h3>
-                <p>
-                  Page {docs[0].page} of {docs[0].pages}
-                </p>
+                <p>{language === "zh" ? "第 " + docs[0].page + " 页，共 " + docs[0].pages + " 页" : "Page " + docs[0].page + " of " + docs[0].pages}</p>
               </div>
               <span className="resume">
-                Continue
+                {tr("Continue")}
                 <I name="ArrowRight" size={18} />
               </span>
             </button>
           ) : (
-            <Empty title="Make room for a new idea">
-              Add your first document.
+            <Empty title={tr("Make room for a new idea")}>
+              {tr("Add your first document.")}
             </Empty>
           )}
         </section>
         <section className="section">
-          <h2>A good place to start</h2>
+          <h2>{tr("A good place to start")}</h2>
           <div className="quick-actions">
             {[
               ["Upload", "Add documents", () => M({ type: "upload" })],
@@ -1021,7 +1124,7 @@ export function App() {
             ].map(([icon, label, fn]) => (
               <button key={label} onClick={fn}>
                 <I name={icon} />
-                {label}
+                {tr(label)}
                 <I name="ArrowUpRight" size={17} />
               </button>
             ))}
@@ -1029,9 +1132,9 @@ export function App() {
         </section>
         <section className="section">
           <div className="section-title">
-            <h2>Recent conversations</h2>
+            <h2>{tr("Recent conversations")}</h2>
             <button className="link" onClick={() => go("conversations")}>
-              View all
+              {tr("View all")}
             </button>
           </div>
           {chatRows(chats.filter((t) => !t.parent).slice(0, 3))}
@@ -1050,47 +1153,47 @@ export function App() {
         }}
       >
         {heading(
-          c.name,
-          "Your course, in documents.",
-          "A home for the material you’re making sense of.",
+          display(c, "name"),
+          tr("Your course, in documents."),
+          tr("A home for the material you’re making sense of."),
           <B primary icon="Plus" onClick={() => M({ type: "upload" })}>
-            Add documents
+            {tr("Add documents")}
           </B>,
         )}
         <div className="toolbar">
           <label className="search-input">
             <I name="Search" />
             <input
-              aria-label="Search documents"
-              placeholder="Search documents"
+              aria-label={tr("Search documents")}
+              placeholder={tr("Search documents")}
               value={query}
               onChange={(e) => Q(e.target.value)}
             />
           </label>
           <select
-            aria-label="Folder filter"
+            aria-label={tr("Folder filter")}
             value={folder}
             onChange={(e) => SFolder(e.target.value)}
           >
             {["All folders", "Uncategorized", ...db.folders].map((f) => (
-              <option key={f}>{f}</option>
+              <option key={f} value={f}>{folderName(f)}</option>
             ))}
           </select>
           <IB
             name="FolderPlus"
-            label="New folder"
+            label={tr("New folder")}
             onClick={() => M({ type: "new-folder" })}
           />
           <div className="view-switch">
             <IB
               name="List"
-              label="List view"
+              label={tr("List view")}
               aria-pressed={!grid}
               onClick={() => G(false)}
             />
             <IB
               name="LayoutGrid"
-              label="Grid view"
+              label={tr("Grid view")}
               aria-pressed={grid}
               onClick={() => G(true)}
             />
@@ -1103,7 +1206,7 @@ export function App() {
               key={f}
               onClick={() => F(f)}
             >
-              {f}
+              {tr(f)}
             </button>
           ))}
         </div>
@@ -1119,7 +1222,7 @@ export function App() {
           ),
         )}
         <p className="page-footnote">
-          Drop PDF, PPT, or PPTX files anywhere here.
+          {tr("Drop PDF, PPT, or PPTX files anywhere here.")}
         </p>
       </div>
     );
@@ -1128,9 +1231,9 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          c.name,
-          "Follow your curiosity.",
-          "Every question has a place. Every branch keeps its context.",
+          display(c, "name"),
+          tr("Follow your curiosity."),
+          tr("Every question has a place. Every branch keeps its context."),
           <B
             primary
             icon="Plus"
@@ -1139,14 +1242,14 @@ export function App() {
               newChat(null);
             }}
           >
-            New conversation
+            {tr("New conversation")}
           </B>,
         )}
         <label className="search-input standalone">
           <I name="Search" />
           <input
-            aria-label="Search conversations"
-            placeholder="Search titles, questions, and answers"
+            aria-label={tr("Search conversations")}
+            placeholder={tr("Search titles, questions, and answers")}
             value={query}
             onChange={(e) => Q(e.target.value)}
           />
@@ -1158,7 +1261,7 @@ export function App() {
               className={filter === f ? "active" : ""}
               onClick={() => F(f)}
             >
-              {f}
+              {tr(f)}
             </button>
           ))}
         </div>
@@ -1175,34 +1278,22 @@ export function App() {
                   : db.documents.find((d) => d.id === t.doc)?.name === g,
               )
               .filter((t) =>
-                (t.title + " " + t.messages.map((m) => m.text).join(" "))
+                (t.title + " " + aliases(t, "title") + " " + t.messages.map((m) => m.text).join(" "))
                   .toLowerCase()
                   .includes(query.toLowerCase()),
               );
             return (
               ts.length > 0 && (
                 <section className="section" key={g}>
-                  <h2>{g}</h2>
-                  {chatRows(ts.filter((t) => !t.parent || query))}
-                  {!query &&
-                    ts
-                      .filter(
-                        (t) =>
-                          !t.parent && chats.some((x) => x.parent === t.id),
-                      )
-                      .map((t) => (
-                        <details className="branch-details" key={t.id}>
-                          <summary>Explore branches in “{t.title}”</summary>
-                          {chatRows(chats.filter((x) => x.parent === t.id))}
-                        </details>
-                      ))}
+                  <h2>{g === "Course conversations" ? tr(g) : g}</h2>
+                  {chatRows(ts, !query.trim())}
                 </section>
               )
             );
           })}
         {!chats.length && (
-          <Empty title="Start with a question">
-            Conversations will be saved here.
+          <Empty title={tr("Start with a question")}>
+            {tr("Conversations will be saved here.")}
           </Empty>
         )}
       </div>
@@ -1212,25 +1303,25 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          c.name,
-          "Ideas that stay with you.",
-          "Knowledge connected to the places you learned it.",
+          display(c, "name"),
+          tr("Ideas that stay with you."),
+          tr("Knowledge connected to the places you learned it."),
           <B icon="Combine" onClick={() => M({ type: "merge" })}>
-            Organize knowledge
+            {tr("Organize knowledge")}
           </B>,
         )}
         <label className="search-input standalone">
           <I name="Search" />
           <input
-            aria-label="Search knowledge"
-            placeholder="Find a concept"
+            aria-label={tr("Search knowledge")}
+            placeholder={tr("Find a concept")}
             value={query}
             onChange={(e) => Q(e.target.value)}
           />
         </label>
         <div className="knowledge-list">
           {ks
-            .filter((k) => k.name.toLowerCase().includes(query.toLowerCase()))
+            .filter((k) => (k.name + " " + aliases(k, "name")).toLowerCase().includes(query.toLowerCase()))
             .map((k, i) => (
               <button
                 key={k.id}
@@ -1238,11 +1329,10 @@ export function App() {
               >
                 <span className="index">{String(i + 1).padStart(2, "0")}</span>
                 <div>
-                  <h2>{k.name}</h2>
-                  <p>{k.description}</p>
+                  <h2>{display(k, "name")}</h2>
+                  <p>{display(k, "description")}</p>
                   <span>
-                    {k.docs.length} sources · {k.related.length} related
-                    concepts
+                    {k.docs.length} {tr("sources ·")} {k.related.length} {tr("related concepts")}
                   </span>
                 </div>
                 <I name="ArrowUpRight" />
@@ -1250,13 +1340,13 @@ export function App() {
             ))}
         </div>
         {!ks.length && (
-          <Empty title="Let ideas grow">
-            Your course concepts will appear here as you learn.
+          <Empty title={tr("Let ideas grow")}>
+            {tr("Your course concepts will appear here as you learn.")}
           </Empty>
         )}
         {undo && (
           <div className="inline-notice">
-            Knowledge points merged.
+            {tr("Knowledge points merged.")}
             <button
               onClick={() => {
                 update((s) => (s.knowledge = undo));
@@ -1264,7 +1354,7 @@ export function App() {
                 notify("Merge undone");
               }}
             >
-              Undo merge
+              {tr("Undo merge")}
             </button>
           </div>
         )}
@@ -1309,13 +1399,12 @@ export function App() {
       return (
         <div className="page">
           {heading(
-            c.name,
-            "Make understanding stick.",
-            "Practice stays within this course.",
+            display(c, "name"),
+            tr("Make understanding stick."),
+            tr("Practice stays within this course."),
           )}
-          <Empty title="A fresh question bank">
-            Add course questions to start practicing. The included examples
-            belong to Parallel Programming.
+          <Empty title={tr("A fresh question bank")}>
+            {tr("Add course questions to start practicing. The included examples belong to Parallel Programming.")}
           </Empty>
         </div>
       );
@@ -1326,7 +1415,7 @@ export function App() {
           <div className="section-title">
             <button className="link" onClick={() => PS(null)}>
               <I name="ArrowLeft" size={18} />
-              Leave practice
+              {tr("Leave practice")}
             </button>
             <span>
               {session.index + 1} / {session.list.length}
@@ -1340,9 +1429,9 @@ export function App() {
             />
           </div>
           <div className="eyebrow">
-            {q.topic} · {q.kind}
+            {tr(q.topic)} · {tr(q.kind)}
           </div>
-          <h1>{q.prompt}</h1>
+          <h1>{tr(q.prompt)}</h1>
           {q.options ? (
             <div className="answers">
               {q.options.map((o, i) => (
@@ -1353,7 +1442,7 @@ export function App() {
                   onClick={() => A(i)}
                 >
                   <span>{"ABCD"[i]}</span>
-                  {o}
+                  {tr(o)}
                   {checked && q.answer === i && <I name="Check" />}
                 </button>
               ))}
@@ -1361,27 +1450,27 @@ export function App() {
           ) : (
             <textarea
               className="written-answer"
-              aria-label="Your answer"
-              placeholder="Write your reasoning…"
+              aria-label={tr("Your answer")}
+              placeholder={tr("Write your reasoning…")}
               value={answer ?? ""}
               onChange={(e) => A(e.target.value)}
               disabled={checked}
             />
           )}
-          <p className="muted">Practice example based on {q.source}</p>
+          <p className="muted">{tr("Practice example based on")} {q.source}</p>
           {checked && (
             <div className="answer-feedback">
               <h2>
                 {q.options
                   ? answer === q.answer
-                    ? "That’s right."
-                    : "Let’s look at the reasoning."
-                  : "Compare your reasoning"}
+                    ? tr("That’s right.")
+                    : tr("Let’s look at the reasoning.")
+                  : tr("Compare your reasoning")}
               </h2>
-              <p>{q.explanation}</p>
+              <p>{tr(q.explanation)}</p>
               {!q.options && (
                 <p className="muted">
-                  Reference feedback only. Live AI grading is not connected.
+                  {tr("Reference feedback only. Live AI grading is not connected.")}
                 </p>
               )}
             </div>
@@ -1393,9 +1482,9 @@ export function App() {
           >
             {checked
               ? session.index === session.list.length - 1
-                ? "Finish practice"
-                : "Next question"
-              : "Check answer"}
+                ? tr("Finish practice")
+                : tr("Next question")
+              : tr("Check answer")}
             <I name="ArrowRight" size={18} />
           </B>
         </div>
@@ -1404,11 +1493,11 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          c.name,
-          "Make understanding stick.",
-          "Find a question. Test an idea. Learn from the answer.",
+          display(c, "name"),
+          tr("Make understanding stick."),
+          tr("Find a question. Test an idea. Learn from the answer."),
           <B primary icon="Play" onClick={() => startPractice()}>
-            Start practice
+            {tr("Start practice")}
           </B>,
         )}
         <div className="tabs">
@@ -1424,7 +1513,7 @@ export function App() {
               className={tab === t ? "active" : ""}
               onClick={() => ST(t)}
             >
-              {t}
+              {tr(t)}
             </button>
           ))}
         </div>
@@ -1436,29 +1525,29 @@ export function App() {
                 <div className="list-row" key={p.id}>
                   <I name="CheckCheck" />
                   <div className="grow">
-                    <h3>Course practice</h3>
+                    <h3>{tr("Course practice")}</h3>
                     <p>
-                      {p.date} · {p.results.length} questions
+                      {p.date} · {p.results.length} {tr("questions")}
                     </p>
                   </div>
                   <strong>
-                    {p.score === null ? "Unscored" : p.score + "%"}
+                    {p.score === null ? tr("Unscored") : p.score + "%"}
                   </strong>
                 </div>
               ))}
             {!db.practice.some((p) => p.course === c.id) && (
-              <Empty title="Your progress starts here">
-                Complete a session to see your history.
+              <Empty title={tr("Your progress starts here")}>
+                {tr("Complete a session to see your history.")}
               </Empty>
             )}
           </>
         ) : tab === "Personalized" ? (
           <div className="summary-preview">
-            <h2>A little practice, where it matters.</h2>
-            <p>Choose a focus for your next session.</p>
-            <select id="practice-topic" aria-label="Practice topic">
+            <h2>{tr("A little practice, where it matters.")}</h2>
+            <p>{tr("Choose a focus for your next session.")}</p>
+            <select id="practice-topic" aria-label={tr("Practice topic")}>
               {["All topics", ...ks.map((k) => k.name)].map((t) => (
-                <option key={t}>{t}</option>
+                <option key={t} value={t}>{tr(t)}</option>
               ))}
             </select>
             <div className="section">
@@ -1474,7 +1563,7 @@ export function App() {
                     : notify("No example questions for this topic yet.");
                 }}
               >
-                Build a session
+                {tr("Build a session")}
               </B>
             </div>
           </div>
@@ -1483,14 +1572,14 @@ export function App() {
             <label className="search-input standalone">
               <I name="Search" />
               <input
-                aria-label="Search questions"
-                placeholder="Search example questions"
+                aria-label={tr("Search questions")}
+                placeholder={tr("Search example questions")}
                 value={query}
                 onChange={(e) => Q(e.target.value)}
               />
             </label>
             <p className="muted">
-              Course-based examples · Live question search is not connected.
+              {tr("Course-based examples · Live question search is not connected.")}
             </p>
             {questions
               .filter((q) =>
@@ -1505,16 +1594,17 @@ export function App() {
                     : true,
               )
               .filter((q) =>
-                (q.title + q.topic).toLowerCase().includes(query.toLowerCase()),
+                [q.title, q.topic, q.prompt, tr(q.title), tr(q.topic), tr(q.prompt)]
+                  .join(" ").toLowerCase().includes(query.trim().toLowerCase()),
               )
               .map((q) => (
                 <div className="question-row" key={q.id}>
                   <div className="grow">
-                    <div className="eyebrow">{q.topic}</div>
-                    <h2>{q.title}</h2>
-                    <p>{q.prompt}</p>
+                    <div className="eyebrow">{tr(q.topic)}</div>
+                    <h2>{tr(q.title)}</h2>
+                    <p>{tr(q.prompt)}</p>
                     <span className="muted">
-                      {q.kind} · {q.source}
+                      {tr(q.kind)} · {q.source}
                     </span>
                   </div>
                   <div className="question-actions">
@@ -1526,8 +1616,8 @@ export function App() {
                       }
                       label={
                         db.questions.includes(q.id)
-                          ? "Remove from bank"
-                          : "Save to bank"
+                          ? tr("Remove from bank")
+                          : tr("Save to bank")
                       }
                       onClick={() =>
                         update(
@@ -1538,13 +1628,13 @@ export function App() {
                         )
                       }
                     />
-                    <B onClick={() => startPractice([q])}>Try question</B>
+                    <B onClick={() => startPractice([q])}>{tr("Try question")}</B>
                   </div>
                 </div>
               ))}
             {tab === "My question bank" && !db.questions.length && (
-              <Empty title="Keep a good question close">
-                Save examples to build your question bank.
+              <Empty title={tr("Keep a good question close")}>
+                {tr("Save examples to build your question bank.")}
               </Empty>
             )}
           </>
@@ -1556,7 +1646,7 @@ export function App() {
     const ancestors = path(chat),
       siblings = parent ? chats.filter((t) => t.parent === parent.id) : [];
     return (
-      <div className={"workspace focus-" + focus + " mobile-" + mobile}>
+      <div className={"workspace focus-" + focus + " mobile-" + mobile} data-motion={motion}>
         <div className="workspace-path">
           <button
             onClick={() => {
@@ -1564,7 +1654,7 @@ export function App() {
               SFocus("split");
             }}
           >
-            {doc?.name || "Course Assistant"}
+            {doc?.name || tr("Course Assistant")}
           </button>
           {ancestors.map((t, i) => (
             <React.Fragment key={t.id}>
@@ -1573,58 +1663,60 @@ export function App() {
                 className={i === ancestors.length - 1 ? "current" : ""}
                 onClick={() => C(t.id)}
               >
-                {t.title}
+                {display(t, "title")}
               </button>
             </React.Fragment>
           ))}
           <span className="grow" />
-          <span className="demo-label">Demo workspace</span>
+          <span className="demo-label">{tr("Demo workspace")}</span>
         </div>
         <div className="mobile-switch">
           <button
             className={mobile === "document" ? "active" : ""}
             onClick={() => SM("document")}
           >
-            Source
+            {tr("Source")}
           </button>
           <button
             className={mobile === "chat" ? "active" : ""}
             onClick={() => SM("chat")}
           >
-            Conversation
+            {tr("Conversation")}
           </button>
         </div>
         <div className="split-workspace" ref={split}>
-          {parent &&
-            ancestors.slice(0, -1).map((t) => (
+          {parent && <div className="ancestor-stack">
+            {ancestors.slice(0, -1).map((t) => (
               <button
                 className="ancestor-strip"
                 key={t.id}
-                title={t.title}
+                title={display(t, "title")}
+                aria-label={display(t, "title")}
                 onClick={() => C(t.id)}
               >
                 <I name="ChevronRight" size={13} />
+                <span>{display(t, "title")}</span>
               </button>
-            ))}
+            ))}</div>}
           <section className="reader-panel">
             <div className="panel-head">
-              <span>{parent ? parent.title : doc?.name || "Sources"}</span>
+              <span>{parent ? display(parent, "title") : doc?.name || tr("Sources")}</span>
               <div>
                 {parent && (
                   <IB
                     name="FileText"
-                    label="Return to document"
+                    label={tr("Return to document")}
                     onClick={() => C(ancestors[0]?.id)}
                   />
                 )}
                 <IB
                   name="ListTree"
-                  label="Document outline"
+                  label={tr("Document outline")}
                   onClick={() => M({ type: "outline" })}
                 />
                 <IB
                   name={focus === "document" ? "Minimize2" : "Maximize2"}
-                  label="Maximize source panel"
+                  label={tr("Maximize source panel")}
                   onClick={() =>
                     SFocus(focus === "document" ? "split" : "document")
                   }
@@ -1633,43 +1725,46 @@ export function App() {
             </div>
             <div
               className="reader-scroll"
-              key={`${docId}-${doc?.page}-${parent?.id || "doc"}`}
+              key={`${docId}-${doc?.demo ? doc.page : "pdf"}-${parent?.id || "doc"}`}
             >
               {parent ? messages(parent) : paper()}
             </div>
-            {!parent && doc?.demo && (
+            {!parent && doc && (doc.demo || uploadedFiles[doc.id]) && (
               <div className="reader-controls">
                 <IB
                   name="ChevronLeft"
-                  label="Previous page"
+                  label={tr("Previous page")}
+                  disabled={!doc.pages || doc.page <= 1}
                   onClick={() => page(doc.page - 1)}
                 />
                 <label>
                   <input
-                    aria-label="Page number"
+                    aria-label={tr("Page number")}
                     type="number"
                     min="1"
                     max={doc.pages}
+                    disabled={!doc.pages}
                     value={doc.page}
                     onChange={(e) => page(Number(e.target.value) || 1)}
                   />{" "}
-                  / {doc.pages}
+                  / {doc.pages || "…"}
                 </label>
                 <IB
                   name="ChevronRight"
-                  label="Next page"
+                  label={tr("Next page")}
+                  disabled={!doc.pages || doc.page >= doc.pages}
                   onClick={() => page(doc.page + 1)}
                 />
                 <span className="control-divider" />
                 <IB
                   name="Minus"
-                  label="Zoom out"
+                  label={tr("Zoom out")}
                   onClick={() => Z(Math.max(70, zoom - 10))}
                 />
                 <span>{zoom}%</span>
                 <IB
                   name="Plus"
-                  label="Zoom in"
+                  label={tr("Zoom in")}
                   onClick={() => Z(Math.min(150, zoom + 10))}
                 />
               </div>
@@ -1678,7 +1773,7 @@ export function App() {
           <div
             className="splitter"
             role="separator"
-            aria-label="Resize panels"
+            aria-label={tr("Resize panels")}
             aria-orientation="vertical"
             tabIndex="0"
             onKeyDown={(e) => {
@@ -1719,21 +1814,21 @@ export function App() {
           </div>
           <section className="chat-panel">
             <div className="panel-head">
-              <span>{chat?.title || "New conversation"}</span>
+              <span>{display(chat, "title") || tr("New conversation")}</span>
               <div>
                 <IB
                   name="History"
-                  label="All conversations"
+                  label={tr("All conversations")}
                   onClick={() => H(!history)}
                 />
                 <IB
                   name="SquarePen"
-                  label="New document conversation"
+                  label={tr("New document conversation")}
                   onClick={() => newChat()}
                 />
                 <IB
                   name={focus === "chat" ? "Minimize2" : "Maximize2"}
-                  label="Maximize conversation"
+                  label={tr("Maximize conversation")}
                   onClick={() => SFocus(focus === "chat" ? "split" : "chat")}
                 />
               </div>
@@ -1747,19 +1842,19 @@ export function App() {
                       key={t.id}
                       onClick={() => C(t.id)}
                     >
-                      {t.title}
+                      {display(t, "title")}
                     </button>
                   ))}
                 </div>
               ) : (
                 <select
-                  aria-label="Switch branch"
+                  aria-label={tr("Switch branch")}
                   value={chatId}
                   onChange={(e) => C(e.target.value)}
                 >
                   {siblings.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.title}
+                      {display(t, "title")}
                     </option>
                   ))}
                 </select>
@@ -1768,12 +1863,12 @@ export function App() {
               {chat ? (
                 messages(chat)
               ) : (
-                <Empty title="A question is a good beginning.">
-                  Ask about this document, or highlight a passage.
+                <Empty title={tr("A question is a good beginning.")}>
+                  {tr("Ask about this document, or highlight a passage.")}
                 </Empty>
               )}
               {busy && (
-                <p className="thinking">Preparing an example response…</p>
+                <p className="thinking">{tr("Preparing an example response…")}</p>
               )}
             </div>
             <div className="composer-wrap">
@@ -1784,15 +1879,15 @@ export function App() {
                     <span>{r.text}</span>
                     <IB
                       name="X"
-                      label="Remove quote"
+                      label={tr("Remove quote")}
                       onClick={() => SR(refs.filter((x) => x.id !== r.id))}
                     />
                   </div>
                 ))}
                 <textarea
-                  aria-label="Message"
+                  aria-label={tr("Message")}
                   placeholder={
-                    parent ? "Explore this idea…" : "Ask about this document…"
+                    parent ? tr("Explore this idea…") : tr("Ask about this document…")
                   }
                   value={draft}
                   onChange={(e) => SD(e.target.value)}
@@ -1810,17 +1905,17 @@ export function App() {
                 <div className="composer-actions">
                   <IB
                     name="Plus"
-                    label="Add reference"
+                    label={tr("Add reference")}
                     onClick={() =>
                       notify(
-                        "Select text in a document or conversation, then choose Ask AI.",
+                        "Select text in a document or conversation, then choose Quote.",
                       )
                     }
                   />
-                  <span>Course context</span>
+                  <span>{tr("Course context")}</span>
                   <button
                     className="send-button"
-                    aria-label="Send message"
+                    aria-label={tr("Send message")}
                     disabled={busy || (!draft.trim() && !refs.length)}
                     onClick={send}
                   >
@@ -1829,7 +1924,7 @@ export function App() {
                 </div>
               </div>
               <div className="composer-note">
-                Demo responses · Always check the original source
+                {tr("Demo responses · Always check the original source")}
               </div>
             </div>
           </section>
@@ -1837,8 +1932,8 @@ export function App() {
         {history && (
           <aside className="history-drawer">
             <div className="modal-head">
-              <h2>Conversations</h2>
-              <IB name="X" label="Close history" onClick={() => H(false)} />
+              <h2>{tr("Conversations")}</h2>
+              <IB name="X" label={tr("Close history")} onClick={() => H(false)} />
             </div>
             <B
               icon="Plus"
@@ -1847,9 +1942,9 @@ export function App() {
                 H(false);
               }}
             >
-              New conversation
+              {tr("New conversation")}
             </B>
-            {chatRows(chats.filter((t) => t.doc === docId))}
+            {chatRows(chats.filter((t) => t.doc === docId), true)}
           </aside>
         )}
       </div>
@@ -1859,30 +1954,30 @@ export function App() {
     return (
       <div className="page summary-page">
         {heading(
-          c.name,
-          "The bigger picture.",
-          "Your course, connected and always yours to refine.",
+          display(c, "name"),
+          tr("The bigger picture."),
+          tr("Your course, connected and always yours to refine."),
           <select
-            aria-label="Summary version"
+            aria-label={tr("Summary version")}
             value={version}
             onChange={(e) => V(Number(e.target.value))}
           >
             {versions.map((v, i) => (
               <option key={v.id} value={i}>
-                Version {versions.length - i} · {v.date}
+                {tr("Version")} {versions.length - i} · {v.date}
               </option>
             ))}
           </select>,
         )}
         <div className="summary-actions">
           <B icon="MessageCircle" onClick={() => M({ type: "quick" })}>
-            Ask AI
+            {tr("Ask AI")}
           </B>
           <B icon="Pencil" onClick={() => M({ type: "edit-summary" })}>
-            Edit
+            {tr("Edit")}
           </B>
           <B
-            icon={summary?.locked ? "LockKeyhole" : "Unlock"}
+            icon={summary?.locked ? "LockKeyhole" : tr("Unlock")}
             onClick={() => {
               if (!summary) return;
               update(
@@ -1890,7 +1985,7 @@ export function App() {
               );
             }}
           >
-            {summary?.locked ? "Locked" : "Lock summary"}
+            {summary?.locked ? tr("Locked") : tr("Lock summary")}
           </B>
           <B
             primary
@@ -1914,16 +2009,16 @@ export function App() {
               );
             }}
           >
-            Update summary
+            {tr("Update summary")}
           </B>
         </div>
         <section className="summary-body">
-          <h2>Course introduction</h2>
+          <h2>{tr("Course introduction")}</h2>
           <p>
-            {summary?.text ||
-              "No summary yet. Add your materials and create a first version."}
+            {display(summary, "text") ||
+              tr("No summary yet. Add your materials and create a first version.")}
           </p>
-          <h2>Chapter structure</h2>
+          <h2>{tr("Chapter structure")}</h2>
           {(c.id === "parallel"
             ? [
                 "Shared-memory models",
@@ -1943,18 +2038,18 @@ export function App() {
               }
             >
               <span>0{i + 1}</span>
-              {t}
+              {tr(t)}
               <I name="ArrowUpRight" size={18} />
             </button>
           ))}
-          <h2>Core knowledge</h2>
+          <h2>{tr("Core knowledge")}</h2>
           <div className="summary-topics">
             {ks.map((k) => (
               <button
                 key={k.id}
                 onClick={() => M({ type: "knowledge", id: k.id })}
               >
-                {k.name}
+                {display(k, "name")}
                 <I name="ArrowUpRight" size={16} />
               </button>
             ))}
@@ -1967,9 +2062,9 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          "YOUR WORKSPACE",
-          "Make yourself at home.",
-          "Small adjustments for the way you like to learn.",
+          tr("YOUR WORKSPACE"),
+          tr("Make yourself at home."),
+          tr("Small adjustments for the way you like to learn."),
         )}
         <div className="settings-layout">
           <nav>
@@ -1991,37 +2086,49 @@ export function App() {
                     ?.scrollIntoView({ behavior: "smooth" });
                 }}
               >
-                {t}
+                {tr(t)}
               </a>
             ))}
           </nav>
           <div className="settings-content">
             <section id="setting-Appearance">
-              <h2>Appearance</h2>
+              <h2>{tr("Appearance")}</h2>
               <div className="setting-row">
                 <div>
-                  <h3>Theme</h3>
-                  <p>A quieter place to focus.</p>
+                  <h3>{tr("Theme")}</h3>
+                  <p>{tr("A quieter place to focus.")}</p>
                 </div>
                 <select
-                  aria-label="Theme"
+                  aria-label={tr("Theme")}
                   value={db.settings.theme}
                   onChange={(e) =>
                     update((s) => (s.settings.theme = e.target.value))
                   }
                 >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="system">System</option>
+                  <option value="light">{tr("Light")}</option>
+                  <option value="dark">{tr("Dark")}</option>
+                  <option value="system">{tr("System")}</option>
                 </select>
               </div>
               <div className="setting-row">
+                <label htmlFor="theme-color">{tr("Theme color")}</label>
+                <div className="theme-color-controls">
+                  <input id="theme-color" type="color" value={themeColor}
+                    onInput={(e) => {
+                      const color = e.currentTarget.value;
+                      update((s) => {s.settings.accent = color;});
+                    }} />
+                  <button type="button" className="link" disabled={!db.settings.accent}
+                    onClick={() => update((s) => {delete s.settings.accent;})}>{tr("Reset to default")}</button>
+                </div>
+              </div>
+              <div className="setting-row">
                 <div>
-                  <h3>Text size</h3>
-                  <p>Comfortable, readable, yours.</p>
+                  <h3>{tr("Text size")}</h3>
+                  <p>{tr("Comfortable, readable, yours.")}</p>
                 </div>
                 <select
-                  aria-label="Text size"
+                  aria-label={tr("Text size")}
                   value={db.settings.fontSize}
                   onChange={(e) =>
                     update(
@@ -2037,17 +2144,17 @@ export function App() {
                 </select>
               </div>
               <div className="type-preview">
-                A little more understanding, every day.
+                {tr("A little more understanding, every day.")}
               </div>
             </section>
             <section id="setting-AI models">
-              <h2>AI models</h2>
+              <h2>{tr("AI models")}</h2>
               <div className="setting-row">
                 <div>
-                  <h3>Assistant</h3>
-                  <p>Prepared responses for this prototype.</p>
+                  <h3>{tr("Assistant")}</h3>
+                  <p>{tr("Prepared responses for this prototype.")}</p>
                 </div>
-                <span>Demo assistant</span>
+                <span>{tr("Demo assistant")}</span>
               </div>
               <B
                 icon="Settings2"
@@ -2057,54 +2164,49 @@ export function App() {
                   )
                 }
               >
-                Model configuration
+                {tr("Model configuration")}
               </B>
             </section>
             <section id="setting-Retrieval">
-              <h2>Retrieval</h2>
+              <h2>{tr("Retrieval")}</h2>
               <p>
-                Answers use the current course as their context. Source
-                references stay connected to documents and page numbers.
+                {tr("Answers use the current course as their context. Source references stay connected to documents and page numbers.")}
               </p>
               <div className="setting-row">
-                <h3>Search scope</h3>
-                <span>Current course</span>
+                <h3>{tr("Search scope")}</h3>
+                <span>{tr("Current course")}</span>
               </div>
             </section>
             <section id="setting-Personalization">
-              <h2>Personalization</h2>
+              <h2>{tr("Personalization")}</h2>
               <p>
-                Desktop-first workspace. English interface. Course-level
-                knowledge stays independent.
+                {tr("Use the language button in the top bar. Knowledge is organized by course.")}
               </p>
             </section>
             <section id="setting-Privacy & data">
-              <h2>Privacy & data</h2>
+              <h2>{tr("Privacy & data")}</h2>
               <p>
-                Prototype changes are stored in this browser. Uploaded file
-                previews last until the page is closed. No live AI requests are
-                sent.
+                {tr("Prototype changes are stored in this browser. Uploaded file previews last until the page is closed. No live AI requests are sent.")}
               </p>
               <div className="setting-row">
-                <h3>Workspace export</h3>
+                <h3>{tr("Workspace export")}</h3>
                 <B icon="Download" onClick={exportData}>
-                  Export ZIP + JSON
+                  {tr("Export ZIP + JSON")}
                 </B>
               </div>
               <div className="setting-row">
-                <h3>Recovery period</h3>
-                <span>30 days</span>
+                <h3>{tr("Recovery period")}</h3>
+                <span>{tr("30 days")}</span>
               </div>
               <B icon="Trash2" onClick={() => go("trash")}>
-                Open Archive & Trash
+                {tr("Open Archive & Trash")}
               </B>
             </section>
             <section id="setting-About">
-              <h2>About</h2>
-              <p>Personal Learning Assistant · Frontend prototype</p>
+              <h2>{tr("About")}</h2>
+              <p>{tr("Personal Learning Assistant · Frontend prototype")}</p>
               <p>
-                Typography and neutral surfaces informed by the open-source
-                DeepTutor project.
+                {tr("Typography and neutral surfaces informed by the open-source DeepTutor project.")}
               </p>
               <a
                 className="link"
@@ -2112,7 +2214,7 @@ export function App() {
                 target="_blank"
                 rel="noreferrer"
               >
-                Explore DeepTutor <I name="ArrowUpRight" size={16} />
+                {tr("Explore DeepTutor")} <I name="ArrowUpRight" size={16} />
               </a>
             </section>
           </div>
@@ -2124,9 +2226,9 @@ export function App() {
     return (
       <div className="page">
         {heading(
-          "WORKSPACE",
-          "Room to change your mind.",
-          "Deleted items can be restored for 30 days.",
+          tr("WORKSPACE"),
+          tr("Room to change your mind."),
+          tr("Deleted items can be restored for 30 days."),
         )}
         <div className="tabs">
           {["All", "Trash", "Archive"].map((t) => (
@@ -2135,7 +2237,7 @@ export function App() {
               className={filter === t ? "active" : ""}
               onClick={() => F(t)}
             >
-              {t}
+              {tr(t)}
             </button>
           ))}
         </div>
@@ -2154,14 +2256,14 @@ export function App() {
                     kind === "documents"
                       ? "FileText"
                       : kind === "courses"
-                        ? "Folder"
+                        ? tr("Folder")
                         : "MessageCircle"
                   }
                 />
                 <div className="grow">
-                  <h3>{x.name || x.title}</h3>
+                  <h3>{display(x, "name") || display(x, "title")}</h3>
                   <p>
-                    {kind} · {x.trash ? "In Trash" : "Archived"}
+                    {tr({courses: "Course", documents: "Documents", chats: "Conversations"}[kind])} · {x.trash ? tr("In Trash") : tr("Archived")}
                   </p>
                 </div>
                 <B
@@ -2175,7 +2277,7 @@ export function App() {
                     notify("Restored");
                   }}
                 >
-                  Restore
+                  {tr("Restore")}
                 </B>
               </div>
             )),
@@ -2183,8 +2285,8 @@ export function App() {
         {!["courses", "documents", "chats"].some((k) =>
           db[k].some((x) => x.trash || x.archived),
         ) && (
-          <Empty title="Everything is where you left it">
-            Archived and deleted items will appear here.
+          <Empty title={tr("Everything is where you left it")}>
+            {tr("Archived and deleted items will appear here.")}
           </Empty>
         )}
       </div>
@@ -2213,10 +2315,10 @@ export function App() {
     if (["new-course", "new-folder", "rename"].includes(type)) {
       title =
         type === "new-course"
-          ? "Create a course"
+          ? tr("Create a course")
           : type === "new-folder"
-            ? "Create a folder"
-            : "Rename";
+            ? tr("Create a folder")
+            : tr("Rename");
       body = (
         <form
           onSubmit={(e) =>
@@ -2248,7 +2350,7 @@ export function App() {
           }
         >
           <label>
-            Name
+            {tr("Name")}
             <input
               name="name"
               autoFocus
@@ -2259,25 +2361,25 @@ export function App() {
           </label>
           {type === "new-course" && (
             <label>
-              Description
+              {tr("Description")}
               <textarea
                 name="description"
-                placeholder="What are you learning?"
+                placeholder={tr("What are you learning?")}
               />
             </label>
           )}
           <div className="modal-footer">
             <B onClick={close} type="button">
-              Cancel
+              {tr("Cancel")}
             </B>
             <B primary type="submit">
-              {type === "rename" ? "Save" : "Create"}
+              {type === "rename" ? tr("Save") : tr("Create")}
             </B>
           </div>
         </form>
       );
     } else if (type === "upload") {
-      title = "Add course documents";
+      title = tr("Add course documents");
       body = (
         <>
           <div
@@ -2289,15 +2391,14 @@ export function App() {
             }}
           >
             <I name="Upload" size={34} />
-            <h2>A new starting point.</h2>
-            <p>Drop PDF, PPT, or PPTX files here.</p>
+            <h2>{tr("A new starting point.")}</h2>
+            <p>{tr("Drop PDF, PPT, or PPTX files here.")}</p>
             <B primary onClick={() => file.current.click()}>
-              Choose files
+              {tr("Choose files")}
             </B>
           </div>
           <p className="muted">
-            Files are kept in this browser session for preview. Parsing and AI
-            indexing will be connected later.
+            {tr("Text PDFs support quoting and highlighting. Files stay in this browser session.")}
           </p>
         </>
       );
@@ -2309,7 +2410,7 @@ export function App() {
               ? "chats"
               : "courses",
         item = db[kind].find((x) => x.id === modal.id);
-      title = item?.name || item?.title;
+      title = display(item, "name") || display(item, "title");
       body = (
         <div className="menu-list">
           <button
@@ -2323,12 +2424,12 @@ export function App() {
             }
           >
             <I name="Pencil" />
-            Rename
+            {tr("Rename")}
           </button>
           {kind === "documents" && (
             <button onClick={() => M({ type: "move", id: item.id })}>
               <I name="FolderInput" />
-              Move to folder
+              {tr("Move to folder")}
             </button>
           )}
           {kind === "courses" && (
@@ -2339,21 +2440,21 @@ export function App() {
               }}
             >
               <I name="BookOpen" />
-              Open course
+              {tr("Open course")}
             </button>
           )}
           <button onClick={() => archive(kind, item.id)}>
             <I name="Archive" />
-            Archive
+            {tr("Archive")}
           </button>
           <button onClick={() => remove(kind, item.id)}>
             <I name="Trash2" />
-            Move to Trash
+            {tr("Move to Trash")}
           </button>
         </div>
       );
     } else if (type === "move") {
-      title = "Move to folder";
+      title = tr("Move to folder");
       body = (
         <div className="menu-list">
           {["Uncategorized", ...db.folders].map((f) => (
@@ -2369,29 +2470,29 @@ export function App() {
               }}
             >
               <I name="Folder" />
-              {f}
+              {folderName(f)}
             </button>
           ))}
         </div>
       );
     } else if (type === "delete") {
-      title = "Move to Trash?";
+      title = tr("Move to Trash?");
       body = (
         <>
           <p>
-            You can restore this item within 30 days.
+            {tr("You can restore this item within 30 days.")}
             {modal.kind === "chats"
-              ? " Its child conversations will also move to Trash."
+              ? tr(" Its child conversations will also move to Trash.")
               : ""}
           </p>
           {modal.kind === "documents" && (
             <label className="check-label">
               <input type="checkbox" id="delete-associated" />
-              Also delete associated conversations
+              {tr("Also delete associated conversations")}
             </label>
           )}
           <div className="modal-footer">
-            <B onClick={close}>Cancel</B>
+            <B onClick={close}>{tr("Cancel")}</B>
             <B
               primary
               onClick={() =>
@@ -2400,18 +2501,18 @@ export function App() {
                 )
               }
             >
-              Move to Trash
+              {tr("Move to Trash")}
             </B>
           </div>
         </>
       );
     } else if (type === "doc-chats") {
-      title = "Document conversations";
+      title = tr("Document conversations");
       body = (
         <>
-          <h3>Created from this document</h3>
-          {chatRows(chats.filter((x) => x.doc === modal.id && !x.parent))}
-          <h3>Also referenced in</h3>
+          <h3>{tr("Created from this document")}</h3>
+          {chatRows(chats.filter((x) => x.doc === modal.id), true)}
+          <h3>{tr("Also referenced in")}</h3>
           {chatRows(
             chats.filter(
               (x) =>
@@ -2419,135 +2520,31 @@ export function App() {
                 x.messages.some((m) =>
                   m.sources?.some((s) => s.doc === modal.id),
                 ),
-            ),
+            ), true
           )}
         </>
       );
     } else if (type === "search") {
-      title = modal.scope ? "Search this course" : "Search your workspace";
-      const needle = query.toLowerCase(),
-        match = (s) => s.toLowerCase().includes(needle);
-      body = (
-        <>
-          <label className="search-input">
-            <I name="Search" />
-            <input
-              autoFocus
-              aria-label="Search workspace"
-              placeholder="Courses, documents, conversations, knowledge…"
-              value={query}
-              onChange={(e) => Q(e.target.value)}
-            />
-            <kbd>Ctrl K</kbd>
-          </label>
-          <div className="search-results">
-            {query ? (
-              <>
-                {" "}
-                {!modal.scope &&
-                  db.courses
-                    .filter((x) => !x.trash && match(x.name))
-                    .map((x) => (
-                      <button
-                        key={x.id}
-                        onClick={() => {
-                          switchCourse(x.id);
-                          M(null);
-                        }}
-                      >
-                        <I name="Folder" />
-                        <span>
-                          {x.name}
-                          <small>Course</small>
-                        </span>
-                      </button>
-                    ))}
-                {db.documents
-                  .filter(
-                    (x) =>
-                      !x.trash &&
-                      (!modal.scope || x.course === c.id) &&
-                      match(x.name),
-                  )
-                  .map((x) => (
-                    <button
-                      key={x.id}
-                      onClick={() => {
-                        openDoc(x.id);
-                        M(null);
-                      }}
-                    >
-                      <I name="FileText" />
-                      <span>
-                        {x.name}
-                        <small>Document</small>
-                      </span>
-                    </button>
-                  ))}
-                {db.chats
-                  .filter(
-                    (x) =>
-                      !x.trash &&
-                      (!modal.scope || x.course === c.id) &&
-                      match(
-                        x.title + " " + x.messages.map((m) => m.text).join(" "),
-                      ),
-                  )
-                  .map((x) => (
-                    <button
-                      key={x.id}
-                      onClick={() => {
-                        openChat(x.id);
-                        M(null);
-                      }}
-                    >
-                      <I name="MessageCircle" />
-                      <span>
-                        {x.title}
-                        <small>
-                          {x.messages
-                            .find((m) => match(m.text))
-                            ?.text.slice(0, 100) || "Conversation"}
-                        </small>
-                      </span>
-                    </button>
-                  ))}
-                {db.knowledge
-                  .filter(
-                    (x) => (!modal.scope || x.course === c.id) && match(x.name),
-                  )
-                  .map((x) => (
-                    <button
-                      key={x.id}
-                      onClick={() => M({ type: "knowledge", id: x.id })}
-                    >
-                      <I name="BookOpen" />
-                      <span>
-                        {x.name}
-                        <small>Knowledge</small>
-                      </span>
-                    </button>
-                  ))}
-              </>
-            ) : (
-              <p className="muted">
-                Your next connection might be a search away.
-              </p>
-            )}
-          </div>
-        </>
-      );
+      title = modal.scope ? tr("Search this course") : tr("Search your workspace");
+      body = <WorkspaceSearch db={db} courseId={modal.scope ? c.id : null}
+        openCourse={(id) => {switchCourse(id); M(null);}}
+        openDocument={openDoc} openChat={openChat}
+        openKnowledge={(id) => {
+          const item = db.knowledge.find((k) => k.id === id);
+          if (item.course !== c.id) switchCourse(item.course);
+          M({type: "knowledge", id});
+        }} />;
     } else if (type === "knowledge") {
       const k = db.knowledge.find((x) => x.id === modal.id);
-      title = k.name;
+      title = display(k, "name");
       body = (
         <>
-          <p className="lead">{k.description}</p>
-          <h3>Source documents</h3>
+          <p className="lead">{display(k, "description")}</p>
+          <h3>{tr("Source documents")}</h3>
           {docRows(
             db.documents.filter((d) => k.docs.includes(d.id) && !d.trash),
           )}
-          <h3>Related concepts</h3>
+          <h3>{tr("Related concepts")}</h3>
           <div className="summary-topics">
             {db.knowledge
               .filter((x) => k.related.includes(x.id))
@@ -2556,14 +2553,14 @@ export function App() {
                   key={x.id}
                   onClick={() => M({ type: "knowledge", id: x.id })}
                 >
-                  {x.name}
+                  {display(x, "name")}
                 </button>
               ))}
           </div>
           <label>
-            Your notes
+            {tr("Your notes")}
             <textarea
-              aria-label="Knowledge notes"
+              aria-label={tr("Knowledge notes")}
               value={k.note}
               onChange={(e) =>
                 update(
@@ -2572,7 +2569,7 @@ export function App() {
                       e.target.value),
                 )
               }
-              placeholder="Make this idea your own…"
+              placeholder={tr("Make this idea your own…")}
             />
           </label>
           <B
@@ -2580,16 +2577,16 @@ export function App() {
             onClick={() => {
               D(k.docs[0]);
               newChat(k.docs[0], null, k.name);
-              SD("Explain " + k.name);
+              SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
               M(null);
             }}
           >
-            Ask about this concept
+            {tr("Ask about this concept")}
           </B>
         </>
       );
     } else if (type === "merge") {
-      title = "Organize knowledge";
+      title = tr("Organize knowledge");
       body = (
         <form
           onSubmit={(e) =>
@@ -2612,16 +2609,15 @@ export function App() {
           }
         >
           <p>
-            Review related concepts before combining them. In the full app,
-            high-confidence synonym matches can merge automatically, with undo.
+            {tr("Review related concepts before combining them. In the full app, high-confidence synonym matches can merge automatically, with undo.")}
           </p>
           {["from", "into"].map((n) => (
             <label key={n}>
-              {n === "from" ? "Merge this concept" : "Into this concept"}
+              {n === "from" ? tr("Merge this concept") : tr("Into this concept")}
               <select name={n}>
                 {ks.map((k) => (
                   <option value={k.id} key={k.id}>
-                    {k.name}
+                    {display(k, "name")}
                   </option>
                 ))}
               </select>
@@ -2629,13 +2625,13 @@ export function App() {
           ))}
           <div className="modal-footer">
             <B primary type="submit" disabled={ks.length < 2}>
-              Merge concepts
+              {tr("Merge concepts")}
             </B>
           </div>
         </form>
       );
     } else if (type === "edit-summary") {
-      title = "Edit course summary";
+      title = tr("Edit course summary");
       body = (
         <form
           onSubmit={(e) =>
@@ -2658,19 +2654,19 @@ export function App() {
           <textarea
             className="summary-editor"
             name="text"
-            aria-label="Summary text"
-            defaultValue={summary?.text || ""}
+            aria-label={tr("Summary text")}
+            defaultValue={display(summary, "text") || ""}
             required
           />
           <div className="modal-footer">
             <B primary type="submit">
-              Save as new version
+              {tr("Save as new version")}
             </B>
           </div>
         </form>
       );
     } else if (type === "outline") {
-      title = "Document outline";
+      title = tr("Document outline");
       body = (
         <div className="menu-list">
           {[
@@ -2687,112 +2683,60 @@ export function App() {
               }}
             >
               <I name="ListTree" />
-              {name}
+              {tr(name)}
               <span className="muted">{n}</span>
             </button>
           ))}
         </div>
       );
     } else if (type === "highlight") {
-      const h = db.highlights.find((x) => x.id === modal.id);
-      title = "Explore this passage";
-      body = h ? (
-        <>
-          <blockquote>{h.text}</blockquote>
-          <h3>Related conversations</h3>
-          {chatRows(db.chats.filter((t) => h.chats.includes(t.id) && !t.trash))}
-          <div className="modal-footer">
-            <B
-              onClick={() => {
-                useSelection("quote", h);
-                M(null);
-              }}
-            >
-              Ask AI
-            </B>
-            <B
-              primary
-              onClick={() => {
-                useSelection("branch", { ...h, chat: null });
-                M(null);
-              }}
-            >
-              Ask New AI
-            </B>
-          </div>
-          <B
-            icon="Trash2"
-            onClick={() => M({ type: "delete-highlight", id: h.id })}
-          >
-            Remove highlight
-          </B>
-        </>
-      ) : (
-        <p>This example highlight has no saved associations.</p>
-      );
+      const marks = db.highlights.filter((h) => modal.ids.includes(h.id));
+      title = tr("Related conversations");
+      body = <HighlightDetails key={modal.ids.join(",")} marks={marks} choicesById={highlightChoices}
+        onOpenChat={openCitedChat}
+        onQuote={(h) => {useSelection("quote", h); M(null);}}
+        onBranch={(h) => {useSelection("branch", h); M(null);}}
+        onRemove={(h) => M({type: "delete-highlight", id: h.id})} />;
     } else if (type === "delete-highlight") {
-      const h = db.highlights.find((x) => x.id === modal.id);
-      title = "Remove highlight?";
-      const anchored = db.chats.filter(
-        (t) =>
-          h.chats.includes(t.id) &&
-          t.parent &&
-          !db.highlights.some((x) => x.id !== h.id && x.chats.includes(t.id)),
-      );
-      body = (
-        <>
-          <p>
-            {anchored.length
-              ? "This is the last anchor for a branch. Choose whether to keep its conversation or move it and its descendants to Trash."
-              : "The linked conversations will remain available."}
-          </p>
-          <B
-            onClick={() => {
-              update(
-                (s) =>
-                  (s.highlights = s.highlights.filter((x) => x.id !== h.id)),
-              );
-              M(null);
-            }}
-          >
-            Remove highlight only
-          </B>
-          {anchored.length > 0 && (
-            <B
-              primary
-              onClick={() => {
-                update((s) => {
-                  s.highlights = s.highlights.filter((x) => x.id !== h.id);
-                  const ids = new Set(anchored.map((t) => t.id));
-                  let changed = true;
-                  while (changed) {
-                    changed = false;
-                    s.chats.forEach((t) => {
-                      if (ids.has(t.parent) && !ids.has(t.id)) {
-                        ids.add(t.id);
-                        changed = true;
-                      }
-                    });
-                  }
-                  s.chats.forEach((t) => {
-                    if (ids.has(t.id)) t.trash = true;
-                  });
-                });
-                M(null);
-                notify("Branch moved to Trash");
-              }}
-            >
-              Also delete anchored branches
-            </B>
-          )}
-        </>
-      );
+      const mark = db.highlights.find((h) => h.id === modal.id);
+      if (!mark) return null;
+      title = tr("Remove highlight?");
+      const roots = highlightChoices.get(mark.id).filter((choice) => choice.chat).map((choice) => choice.chat.id);
+      const ids = conversationSubtree(db.chats, roots);
+      const affected = db.chats.filter((item) => ids.has(item.id) && !item.trash);
+      function removeMark(withChats) {
+        update((s) => {
+          s.highlights = s.highlights.filter((h) => h.id !== mark.id);
+          if (withChats) s.chats.forEach((item) => {if (ids.has(item.id)) item.trash = true;});
+        });
+        if (withChats && (ids.has(chatId) || ids.has(pendingChat?.parent))) {
+          const ancestor = path(chat).reverse().find((item) => !ids.has(item.id) && !item.trash && item.id !== pendingChat?.id);
+          C(ancestor?.id || null);
+          H(false);
+        }
+        M(null);
+        notify(withChats ? "Linked conversations moved to Trash." : "Highlight removed.");
+      }
+      body = <>
+        <blockquote>{mark.text}</blockquote>
+        {affected.length > 0 && <>
+          <p>{tr("These conversations and replies will move to Trash if you remove them too.")}</p>
+          <ul className="affected-conversations">
+            {affected.map((item) => <li key={item.id}>{display(item, "title")}</li>)}
+          </ul>
+        </>}
+        <div className="highlight-actions">
+          <B onClick={() => M(null)}>{tr("Cancel")}</B>
+          <B onClick={() => removeMark(false)}>{tr("Remove highlight only")}</B>
+          {affected.length > 0 && <B primary onClick={() => removeMark(true)}>{tr("Also move conversations to Trash")}</B>}
+        </div>
+      </>;
     } else if (type === "quick") {
-      title = "Quick Ask";
+      title = tr("Quick Ask");
       body = (
         <>
           <p className="muted">
-            A space for a passing question. Close to end this temporary session.
+            {tr("A space for a passing question. Close to end this temporary session.")}
           </p>
           <div className="quick-messages">
             {quick.length ? (
@@ -2802,8 +2746,8 @@ export function App() {
                 </div>
               ))
             ) : (
-              <Empty title="What’s on your mind?">
-                Explore a quick question without adding to your history.
+              <Empty title={tr("What’s on your mind?")}>
+                {tr("Explore a quick question without adding to your history.")}
               </Empty>
             )}
           </div>
@@ -2816,7 +2760,7 @@ export function App() {
                 { role: "user", text: quickDraft },
                 {
                   role: "assistant",
-                  text: "Start with one concrete example, then test the idea against your course materials. This is a prepared prototype response.",
+                  text: tr("Start with one concrete example, then test the idea against your course materials. This is a prepared prototype response."),
                 },
               ]);
               SQD("");
@@ -2824,12 +2768,12 @@ export function App() {
           >
             <label className="search-input">
               <input
-                aria-label="Quick question"
-                placeholder="Ask a quick question…"
+                aria-label={tr("Quick question")}
+                placeholder={tr("Ask a quick question…")}
                 value={quickDraft}
                 onChange={(e) => SQD(e.target.value)}
               />
-              <button className="send-button" aria-label="Send quick question">
+              <button className="send-button" aria-label={tr("Send quick question")}>
                 <I name="ArrowUp" />
               </button>
             </label>
@@ -2838,35 +2782,28 @@ export function App() {
             <B
               onClick={() => {
                 const id = uid();
-                update((s) =>
-                  s.chats.push({
-                    id,
-                    course: c.id,
-                    doc: null,
-                    parent: null,
-                    title: quick[0]?.text.slice(0, 45) || "Quick question",
-                    messages: quick,
-                  }),
-                );
-                openChat(id);
+                const saved = {id, course: c.id, doc: null, parent: null,
+                  title: quick[0]?.text.slice(0, 45) || "Quick question", messages: quick};
+                update((s) => s.chats.push(saved));
+                openChat(id, saved);
                 SQuick([]);
                 M(null);
               }}
               disabled={!quick.length}
             >
-              Open full chat
+              {tr("Open full chat")}
               <I name="ArrowUpRight" size={16} />
             </B>
           </div>
         </>
       );
     } else if (type === "close-quick") {
-      title = "End this temporary session?";
+      title = tr("End this temporary session?");
       body = (
         <>
-          <p>Your unsent question will be discarded.</p>
+          <p>{tr("Your unsent question will be discarded.")}</p>
           <div className="modal-footer">
-            <B onClick={() => M({ type: "quick" })}>Keep asking</B>
+            <B onClick={() => M({ type: "quick" })}>{tr("Keep asking")}</B>
             <B
               primary
               onClick={() => {
@@ -2875,7 +2812,7 @@ export function App() {
                 M(null);
               }}
             >
-              End session
+              {tr("End session")}
             </B>
           </div>
         </>
@@ -2897,68 +2834,70 @@ export function App() {
           : nav.find((n) => n[0] === route)?.[2] ||
             { settings: "Settings", trash: "Archive & Trash" }[route] ||
             "My workspace";
+  const currentNav = route === "workspace" ? "documents" : route === "summary" ? "overview" : route;
+  function railLabel(key) {
+    const label = tr(key);
+    return {"aria-label": label, "data-rail-tip": expanded ? undefined : label, title: undefined};
+  }
   return (
     <div className={"app " + (expanded ? "nav-expanded" : "")}>
       <aside className="sidebar">
         <button
           className="brand"
-          title="My workspace"
+          {...railLabel("My workspace")}
           onClick={() => go("home")}
         >
-          <I name="Orbit" size={29} />
-          {expanded && <strong>Learning space</strong>}
+          <span role="img" aria-label="AILearner" className="brand-mark" style={{"--brand-image": `url("${brandLogo}")`}} />
+          {expanded && <strong>AILearner</strong>}
         </button>
         <IB
           name={expanded ? "PanelLeftClose" : "PanelLeftOpen"}
-          label="Toggle navigation"
+          label={tr("Toggle navigation")}
+          {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")}
           onClick={() => setExpanded(!expanded)}
         />
         <nav>
           <button
             className={route === "home" ? "active" : ""}
             onClick={() => go("home")}
-            title="My courses"
+            {...railLabel("My courses")}
+            aria-current={route === "home" ? "page" : undefined}
           >
             <I name="House" />
-            <span>My courses</span>
+            <span>{tr("My courses")}</span>
           </button>
           <div className="nav-divider" />
           {nav.map(([r, icon, label]) => (
             <button
               key={r}
-              title={label}
-              className={
-                route === r || (r === "documents" && route === "workspace")
-                  ? "active"
-                  : ""
-              }
+              {...railLabel(label)}
+              className={currentNav === r ? "active" : ""}
+              aria-current={currentNav === r ? "page" : undefined}
               onClick={() => go(r)}
             >
               <I name={icon} />
-              <span>{label}</span>
+              <span>{tr(label)}</span>
             </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <button title="Quick Ask" onClick={() => M({ type: "quick" })}>
-            <I name="Sparkles" />
-            <span>Quick Ask</span>
-          </button>
           <button
-            title="Archive & Trash"
+            {...railLabel("Archive & Trash")}
+            aria-current={route === "trash" ? "page" : undefined}
             onClick={() => go("trash")}
             className={route === "trash" ? "active" : ""}
           >
             <I name="Archive" />
-            <span>Archive & Trash</span>
+            <span>{tr("Archive & Trash")}</span>
           </button>
           <button
-            title="Settings"
+            {...railLabel("Settings")}
+            aria-current={route === "settings" ? "page" : undefined}
             onClick={() => go("settings")}
             className={route === "settings" ? "active" : ""}
           >
             <I name="Settings2" />
-            <span>Settings</span>
+            <span>{tr("Settings")}</span>
           </button>
           <div className="avatar">W</div>
         </div>
@@ -2972,7 +2911,7 @@ export function App() {
                   className="course-switch"
                   onClick={() => M({ type: "course-switch" })}
                 >
-                  {c.name}
+                  {display(c, "name")}
                   <I name="ChevronDown" size={16} />
                 </button>
                 <I name="ChevronRight" size={16} />
@@ -2980,24 +2919,28 @@ export function App() {
             ) : (
               <I name="BookOpen" size={20} />
             )}
-            <span>{title}</span>
+            <span>{route === "home" ? "AILearner" : tr(title)}</span>
           </div>
           <div className="top-actions">
+            <button className="language-toggle" onClick={toggleLanguage}
+              aria-label={language === "zh" ? "Switch to English" : "切换到中文"}
+              title={language === "zh" ? "Switch to English" : "切换到中文"}>
+              <I name="Languages" size={17} /><span>{language === "zh" ? "EN" : "中文"}</span>
+            </button>
             <button
-              aria-label="Search workspace"
+              aria-label={tr("Search workspace")}
               className="search-launch"
               onClick={() => {
-                Q("");
                 M({ type: "search" });
               }}
             >
               <I name="Search" size={19} />
-              <span>Search anything</span>
-              <kbd>Ctrl K</kbd>
+              <span>{tr("Search anything")}</span>
+              <kbd>{/Mac|iPad|iPhone/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
             </button>
             <IB
               name="Sparkles"
-              label="Quick Ask"
+              label={tr("Quick Ask")}
               onClick={() => M({ type: "quick" })}
             />
           </div>
@@ -3034,7 +2977,7 @@ export function App() {
         }}
       />
       {modal?.type === "course-switch" ? (
-        <Dialog title="Switch course" close={() => M(null)}>
+        <Dialog title={tr("Switch course")} close={() => M(null)}>
           <div className="menu-list">
             {db.courses
               .filter((x) => !x.trash && !x.archived)
@@ -3047,7 +2990,7 @@ export function App() {
                   }}
                 >
                   <I name={x.icon || "BookOpen"} />
-                  {x.name}
+                  {display(x, "name")}
                 </button>
               ))}
           </div>
@@ -3061,19 +3004,20 @@ export function App() {
           style={{ left: selection.left, top: selection.top }}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <button onClick={() => useSelection("highlight")}>Highlight</button>
+          {![...db.highlights, ...refs].some((h) => sameAnchor(h, selection)) &&
+            <button onClick={() => useSelection("highlight")}>{tr("Highlight")}</button>}
           <button onClick={() => useSelection("quote")}>
-            {selection.chat === chatId ? "Quote" : "Ask AI"}
+            {tr("Quote")}
           </button>
-          <button onClick={() => useSelection("branch")}>Ask New AI</button>
-          <IB name="X" label="Dismiss selection" onClick={() => SS(null)} />
+          <button onClick={() => useSelection("branch")}>{tr("New follow-up")}</button>
+          <IB name="X" label={tr("Dismiss selection")} onClick={() => SS(null)} />
         </div>
       )}
       {toast && (
         <div className="toast" role="status">
           <I name="Check" size={18} />
-          {toast}
-          <IB name="X" label="Dismiss notification" onClick={() => T("")} />
+          {tr(toast)}
+          <IB name="X" label={tr("Dismiss notification")} onClick={() => T("")} />
         </div>
       )}
     </div>

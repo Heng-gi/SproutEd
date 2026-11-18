@@ -1,5 +1,6 @@
 import React from 'react';
-import { resolveHighlights } from './highlights';
+import { resolveHighlights, highlightSegments } from './highlights';
+import {useLanguage} from './language';
 
 function plainText(children) {
   return React.Children.toArray(children).map(child => {
@@ -8,7 +9,8 @@ function plainText(children) {
   }).join('');
 }
 
-export function HighlightedDocument({ children, highlights, onOpenHighlight, ...props }) {
+export function HighlightedDocument({ as: Element = 'article', children, highlights, choicesById, onOpenHighlight, ...props }) {
+  const {t} = useLanguage();
   const ranges = resolveHighlights(plainText(children), highlights);
   let offset = 0;
   function render(nodes) {
@@ -16,19 +18,20 @@ export function HighlightedDocument({ children, highlights, onOpenHighlight, ...
       if (typeof node === 'string' || typeof node === 'number') {
         const text = String(node), start = offset, end = start + text.length;
         offset = end;
-        const overlapping = ranges.filter(range => range.start < end && range.end > start);
-        if (!overlapping.length) return node;
-        const boundaries = [...new Set([start, end, ...overlapping.flatMap(range => [Math.max(start, range.start), Math.min(end, range.end)])])].sort((a,b) => a-b);
-        return boundaries.slice(0,-1).map((from,index) => {
-          const to = boundaries[index+1], value = text.slice(from-start,to-start);
-          const active = overlapping.filter(range => range.start < to && range.end > from);
-          return active.length ? <mark key={from} data-highlight-id={active.at(-1).id}
-            onClick={() => { if (!window.getSelection()?.toString().trim()) onOpenHighlight(active.at(-1).id); }}>{value}</mark> : value;
-        });
+        return highlightSegments(text, start, ranges, choicesById).map((part, i) => part.ids.length
+          ? <mark key={i} tabIndex={0} aria-haspopup="dialog" data-highlight-id={part.ids[0]}
+              onClick={() => { if (!window.getSelection()?.toString().trim()) onOpenHighlight(part.ids); }}
+              onKeyDown={(e) => {if (e.target === e.currentTarget && ["Enter", " "].includes(e.key)) {e.preventDefault(); onOpenHighlight(part.ids);}}}>
+              {part.text}{part.count && <i className="highlight-count-anchor">
+                <button type="button" className="highlight-count" data-count={part.count} aria-haspopup="dialog"
+                  aria-label={t("View {count} highlights", {count: part.count})}
+                  onClick={(e) => {e.stopPropagation(); onOpenHighlight(part.ids);}} />
+              </i>}</mark>
+          : part.text);
       }
       return React.isValidElement(node) && node.props.children !== undefined
         ? React.cloneElement(node, {}, render(node.props.children)) : node;
     });
   }
-  return <article {...props}>{render(children)}</article>;
+  return <Element {...props}>{render(children)}</Element>;
 }
