@@ -1,0 +1,21 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+const root=process.cwd();
+const base=path.join(root,'dist/client');
+const index=await fs.readFile(path.join(base,'index.html'),'utf8');
+const jsPath=index.match(/src="([^"]+\.js)"/)[1];
+const cssPath=index.match(/href="([^"]+\.css)"/)[1];
+let js=await fs.readFile(path.join(base,jsPath),'utf8');
+let css=await fs.readFile(path.join(base,cssPath),'utf8');
+for(const url of [...css.matchAll(/url\(([^)]+)\)/g)]){
+  const name=url[1].replace(/["']/g,'');
+  if(name.startsWith('data:'))continue;
+  const buffer=await fs.readFile(path.join(base,name));
+  const mime=name.endsWith('woff2')?'font/woff2':'font/woff';
+  css=css.replace(url[0],`url(data:${mime};base64,${buffer.toString('base64')})`);
+}
+js=js.replace(/<\/script/gi,'<\\/script');
+const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Learning space | Personal Learning Assistant</title><style>${css}</style></head><body><div id="root"></div><script type="module" src="data:text/javascript;base64,${Buffer.from(js).toString('base64')}"></script></body></html>`;
+await fs.writeFile(path.join(root,'preview.html'),html);
+await fs.writeFile(path.join(root,'..','学习助手预览.html'),html);
+console.log('Created standalone HTML with embedded scripts, styles, icons, and Geist fonts.');
