@@ -2,6 +2,8 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {ChevronRight, FileText, MessageCircle, Upload} from "lucide-react";
 import {useLanguage} from "./language";
 import {uid} from "./data";
+import {exerciseFileTypes, readExerciseFile} from "./exerciseFiles";
+import {parseExerciseText} from "./exerciseText";
 
 export function PeerTabs({nodes,current,onChoose}) {
   const {display,t}=useLanguage();
@@ -112,34 +114,76 @@ export function ReadingTree({docs, chats, docId, chatId, selectionVersion, openD
 }
 
 export function ExerciseImport({onSave}) {
-  const {t}=useLanguage();
-  const [title,setTitle]=useState(""), [body,setBody]=useState(""), [error,setError]=useState("");
-  const [source,setSource]=useState("");
-  const entries=body.trim().split(/\n\s*\n/).map(s=>s.trim()).filter(Boolean);
-  function parse(entry) {
-    const [prompt,...solution]=entry.split(/\n(?:答案|Answer)\s*[:：]\s*/i);
-    return {prompt:prompt.trim(),explanation:solution.join("\n").trim()};
-  }
-  const parsed=entries.map(parse);
+  const {t} = useLanguage();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [source, setSource] = useState("");
+  const [error, setError] = useState("");
+  const [progress, setProgress] = useState(null);
+  const job = useRef(null);
+  const parsed = parseExerciseText(body);
+  useEffect(() => () => job.current?.abort(), []);
+
   async function read(file) {
-    if(!file) return;
+    if (!file) return;
+    job.current?.abort();
+    const controller = new AbortController();
+    job.current = controller;
+    const report = (label, params) => {
+      if (!controller.signal.aborted) setProgress({label, params});
+    };
+    setError("");
+    report("Reading exercise file…");
     try {
-      if(!/\.(txt|md)$/i.test(file.name)) throw Error();
-      const text=await file.text();
-      if(!text.trim()) throw Error();
-      setBody(text); setSource(file.name); setTitle(file.name.replace(/\.[^.]+$/,"")); setError("");
-    } catch {setError(t("Choose a readable text file."));}
+      const text = await readExerciseFile(file, controller.signal, report);
+      if (controller.signal.aborted) return;
+      setTitle(file.name.replace(/\.[^.]+$/, ""));
+      setSource(file.name);
+      setBody(text);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error.message);
+    } finally {
+      if (job.current === controller) {
+        job.current = null;
+        if (!controller.signal.aborted) setProgress(null);
+      }
+    }
   }
-  return <form className="exercise-import" onSubmit={e=>{
-    e.preventDefault(); const setId=uid();
-    onSave(parsed.map(item=>({...item,id:uid(),setId,setName:title.trim(),source:source||title.trim(),
-      title:item.prompt,topic:title.trim(),kind:"Written response",options:null,answer:null})));
-  }}><label>{t("Exercise set name")}<input required value={title} onChange={e=>setTitle(e.target.value)}/></label>
-    <label className="import-file"><Upload size={16}/>{t("Upload TXT or Markdown")}<input type="file" accept=".txt,.md" onChange={e=>read(e.target.files[0])}/></label>
-    <label>{t("Enter or paste questions")}<textarea required rows={6} value={body} onChange={e=>setBody(e.target.value)} placeholder={t("Separate questions with a blank line. Add an optional Answer: on the next line.")}/></label>
-    {error && <p role="alert">{error}</p>}
-    {parsed.length>0 && <details><summary>{t("Preview")} · {parsed.length}</summary><ol>{parsed.map((q,i)=><li key={i}>{q.prompt} · {q.explanation || t("No answer key")}</li>)}</ol></details>}
-    <button className="btn primary" disabled={!title.trim()||!parsed.length||parsed.some(q=>!q.prompt)}>{t("Add to course")}</button></form>;
+
+  const canSave = !progress && title.trim() && parsed.length > 0 && parsed.every(question => question.prompt);
+  function submit(event) {
+    event.preventDefault();
+    if (!canSave) return;
+    const setId = uid();
+    const setName = title.trim();
+    onSave(parsed.map(question => ({
+      ...question, id:uid(), setId, setName, source:source || setName,
+      title:question.prompt, topic:setName, kind:"Written response", options:null, answer:null,
+    })));
+  }
+
+  return <form className="exercise-import" onSubmit={submit}>
+    <label className="import-file">
+      <span><Upload size={17} aria-hidden="true"/>{t("Upload exercise material")}</span>
+      <small>{t("PDF, PowerPoint (PPTX), Word (DOCX), images, TXT or Markdown")}</small>
+      <input type="file" accept={exerciseFileTypes} onChange={event => {
+        read(event.target.files[0]);
+        event.target.value = "";
+      }}/>
+    </label>
+    {progress && <p role="status">{t(progress.label, progress.params)}</p>}
+    {error && <p role="alert">{t(error)}</p>}
+    <label>{t("Exercise set name")}<input required value={title} disabled={Boolean(progress)} onChange={e => setTitle(e.target.value)}/></label>
+    <label>{t(source ? "Review and edit the extracted questions" : "Enter or paste questions")}
+      <textarea required rows={6} value={body} disabled={Boolean(progress)} onChange={e => setBody(e.target.value)}
+        placeholder={t("Separate questions with a blank line. Add an optional Answer: on the next line.")}/>
+    </label>
+    {!progress && parsed.length > 0 && <details>
+      <summary>{t("Preview")} · {parsed.length}</summary>
+      <ol>{parsed.map((question, i) => <li key={i}>{question.prompt} · {question.explanation || t("No answer key")}</li>)}</ol>
+    </details>}
+    <button className="btn primary" disabled={!canSave}>{t("Add to course")}</button>
+  </form>;
 }
 
 export function PracticeLibrary({course,questions,history,start,add,tab,setTab,saved,toggleSaved}) {
@@ -154,7 +198,7 @@ export function PracticeLibrary({course,questions,history,start,add,tab,setTab,s
   const wrong=questions.filter(q=>history.some(h=>h.results.some(r=>r.id===q.id && r.score===0)));
   return <div className="page"><div className="page-heading"><div><div className="eyebrow">{display(course,"name")}</div><h1>{t("Class exercises")}</h1></div>
     {(questions.length>0 || history.length>0) && <button className="btn primary" onClick={add}>{t("Add exercises")}</button>}</div>
-    {questions.length===0&&!history.length ? <div className="empty"><h2>{t("No exercises in this course yet")}</h2><p>{t("Upload a text exercise sheet or enter your first question.")}</p>
+    {questions.length===0&&!history.length ? <div className="empty"><h2>{t("No exercises in this course yet")}</h2><p>{t("Upload exercise material or enter your first question.")}</p>
     <button className="btn primary" onClick={add}>{t("Upload or enter exercises")}</button></div> : <>
     <div className="tabs">{["Practice","History","Mistakes","My question bank"].map(key=><button key={key} aria-pressed={selected===key} className={selected===key?"active":""} onClick={()=>setTab(key)}>{t(key)}</button>)}</div>
     {selected==="Practice" && [...sets.entries()].map(([id,items])=><section className="exercise-set" key={id}><div className="section-title"><div><h2>{items[0].setName||t("Collective communication")}</h2><small>{items.length} {t("questions")} · {id === "examples" ? t("Sample exercises") : items[0].source}</small></div><button className="btn primary" onClick={()=>start(items)}>{t("Start practice")}</button></div><details><summary>{t("View questions")}</summary>{items.map(questionRow)}</details></section>)}

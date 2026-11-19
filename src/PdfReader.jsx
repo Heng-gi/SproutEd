@@ -8,7 +8,7 @@ GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([workerSource], {ty
 const assets = import.meta.glob("../node_modules/pdfjs-dist/{cmaps/*.bcmap,standard_fonts/*.{pfb,ttf},wasm/*.wasm}", {
   eager: true, query: "?url&inline", import: "default",
 });
-class PdfAssets {
+export class PdfAssets {
   async fetch({kind, filename}) {
     const folder = {cMapUrl: "cmaps", standardFontDataUrl: "standard_fonts", wasmUrl: "wasm"}[kind];
     const url = assets[`../node_modules/pdfjs-dist/${folder}/${filename}`];

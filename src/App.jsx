@@ -131,6 +131,8 @@ import { HighlightDetails } from "./HighlightDetails";
 import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./LearningTools";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { WorkspaceSettings } from "./WorkspaceSettings";
+import {emptyAI} from "./modelSettings";
+import {invokeModel} from "./modelApi";
 import { SidebarResizeHandle, readSidebarWidth } from "./SidebarResizeHandle";
 import { PdfReader } from "./PdfReader";
 import { useLanguage } from "./language";
@@ -257,6 +259,14 @@ export function App() {
     [checked, Check] = useState(false),
     [version, V] = useState(0),
     [uploadedFiles, setUploadedFiles] = useState({});
+  const [apiKeys, setApiKeys] = useState({});
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState("");
+  const quickRequest = useRef(null);
+  const activeChat = useRef(chatId);
+  activeChat.current = chatId;
+  const modelConfig = db.ai || emptyAI;
+  const liveModel = modelConfig.models.find(item => item.id === modelConfig.chatModelId && item.purpose === "chat");
   const [sourceView, setSourceView] = useState(null);
   const [pendingChat, setPendingChat] = useState(null);
   const [treeSelectionVersion, setTreeSelectionVersion] = useState(0);
@@ -268,6 +278,7 @@ export function App() {
   const followReply = useRef(null);
   const [jump, setJump] = useState(null);
   function C(id) {
+    activeChat.current = id;
     setTreeSelectionVersion(version => version + 1);
     if (!id || id !== chatId) {
       followReply.current = null;
@@ -539,7 +550,7 @@ export function App() {
     });
   }
   function useSelection(action, sel = selection) {
-    if (!sel) return;
+    if (!sel || (busy && action === "quote")) return;
     const old = db.highlights.find((h) => sameAnchor(h, sel));
     const id = old?.id || refs.find((r) => sameAnchor(r, sel))?.id || uid();
     const {left, top, chats: linkedChats, ...anchor} = sel;
@@ -572,56 +583,114 @@ export function App() {
     SS(null);
     window.getSelection()?.removeAllRanges();
   }
-  function send() {
+  function askModel(turns, signal) {
+    const connection = modelConfig.connections.find(item => item.id === liveModel.connectionId);
+    if (!connection) throw new Error("The chat model connection is missing.");
+    const input = turns.map(turn => ({
+      role:turn.role,
+      content: [turn.text, ...(turn.refs || []).map(ref => "> " + ref.text)].join("\\n\\n"),
+    }));
+    return invokeModel(connection, liveModel, apiKeys[connection.id], input, {signal});
+  }
+
+  async function send() {
     if (busy || (!draft.trim() && !refs.length)) return;
-    const text = draft.trim() || tr("Explain the selected passages."),
-      id = chat?.id || uid();
-    const newConversation = pendingChat?.id === id ? pendingChat : {
-      id, course: c.id, doc: docId, parent: null, title: text.slice(0, 48), messages: [],
+    const text = draft.trim() || tr("Explain the selected passages.");
+    const id = chat?.id || uid();
+    const candidate = pendingChat?.id === id ? pendingChat : {
+      id, course:c.id, doc:docId, parent:null, title:text.slice(0, 48), messages:[],
     };
-    if (!chat) C(id);
+    const newConversation = !chat || Boolean(pendingChat);
+    if (!chat) {
+      C(id);
+      SD(draft);
+      SR(refs);
+      setPendingChat(candidate);
+    }
+    const question = {role:"user", text, refs};
     followReply.current = id;
-    const firstRound = !chat || Boolean(pendingChat);
-    const userMessage = {role:"user", text, refs};
-    if (firstRound) setPendingChat({...newConversation, title:text.slice(0,48), messages:[userMessage]});
-    SD("");
-    SR([]);
-    setRunning(previous => ({...previous, [id]: true}));
-    function saveQuestion() {
-      update((s) => {
-        let t = s.chats.find((x) => x.id === id);
-        if (!t) {
-          t = {...newConversation, messages: []};
-          s.chats.push(t);
+    setRunning(previous => ({...previous, [id]:question}));
+    try {
+      let reply;
+      let sources = [];
+      if (liveModel) {
+        reply = await askModel([...(chat?.messages || []), question]);
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        reply = docId === "mpi"
+          ? "Let’s connect the idea to a concrete example.\\n\\nMPI_Alltoall sends a uniform number of elements to every destination. MPI_Alltoallv allows a different number for each destination.\\n\\nCounts describe the size of each block; displacements describe where the block begins. Try tracing four processes to see how the data moves.\\n\\nThis is a prepared prototype response, not a live AI answer."
+          : tr("Your question is saved with its references. Live tutoring is not connected in this prototype.");
+        if (docId === "mpi") sources = [{doc:docId,page:db.documents.find(item => item.id === docId)?.page || 1}];
+      }
+
+      update(state => {
+        let conversation = state.chats.find(item => item.id === id);
+        if (conversation?.trash || conversation?.archived) return;
+        if (!conversation) {
+          if (!newConversation || state.courses.find(item => item.id === candidate.course)?.trash ||
+              candidate.parent && state.chats.find(item => item.id === candidate.parent)?.trash) return;
+          conversation = {...candidate, title:text.slice(0,48), messages:[]};
+          state.chats.push(conversation);
         }
         for (const ref of refs) {
-          let h = s.highlights.find((item) => item.id === ref.id);
-          if (!h) {
-            h = {...ref, chats: []};
-            s.highlights.push(h);
+          let highlight = state.highlights.find(item => item.id === ref.id);
+          if (!highlight) {
+            highlight = {...ref, chats:[]};
+            state.highlights.push(highlight);
           }
-          if (!h.chats.includes(id)) h.chats.push(id);
+          if (!highlight.chats.includes(id)) highlight.chats.push(id);
         }
-        if (!t.messages.length) t.title = text.slice(0, 48);
-        t.updatedAt = Date.now();
-        t.messages.push({ role: "user", text, refs });
+        conversation.updatedAt = Date.now();
+        conversation.messages.push(question, {role:"assistant", text:reply, sources, ...(liveModel && {modelId:liveModel.id})});
+        if (state.drafts) delete state.drafts[id];
+      });
+      setPendingChat(current => current?.id === id ? null : current);
+      if (activeChat.current === id) {
+        SD("");
+        SR([]);
+      }
+    } catch (error) {
+      notify(tr(error.message, {status:error.status}));
+    } finally {
+      setRunning(previous => {
+        const next = {...previous};
+        delete next[id];
+        return next;
       });
     }
-    if (!firstRound) saveQuestion();
-    setTimeout(() => {
-      if (firstRound) saveQuestion();
-      setPendingChat(current => current?.id === id ? null : current);
-      update((s) => {
-        const t = s.chats.find((x) => x.id === id);
-        if (t)
-          t.messages.push({
-            role: "assistant",
-            text: docId === "mpi" ? "Let’s connect the idea to a concrete example.\n\nMPI_Alltoall sends a uniform number of elements to every destination. MPI_Alltoallv allows a different number for each destination.\n\nCounts describe the size of each block; displacements describe where the block begins. Try tracing four processes to see how the data moves.\n\nThis is a prepared prototype response, not a live AI answer." : tr("Your question is saved with its references. Live tutoring is not connected in this prototype."),
-            sources: docId === "mpi" ? [{ doc: newConversation.doc, page: db.documents.find(d => d.id === newConversation.doc)?.page || 1 }] : [],
-          });
-      });
-      setRunning(previous => { const next = {...previous}; delete next[id]; return next; });
-    }, 600);
+  }
+
+  async function sendQuick() {
+    if (!quickDraft.trim() || quickRequest.current) return;
+    const question = {role:"user", text:quickDraft.trim()};
+    const controller = new AbortController();
+    quickRequest.current = controller;
+    setQuickBusy(true);
+    setQuickError("");
+    try {
+      const answer = liveModel
+        ? await askModel([...quick,question], controller.signal)
+        : tr("Start with one concrete example, then test the idea against your course materials. This is a prepared prototype response.");
+      if (controller.signal.aborted) return;
+      SQuick(previous => [...previous,question,{role:"assistant",text:answer,...(liveModel && {modelId:liveModel.id})}]);
+      SQD("");
+    } catch (error) {
+      if (!controller.signal.aborted) setQuickError(tr(error.message, {status:error.status}));
+    } finally {
+      if (quickRequest.current === controller) {
+        quickRequest.current = null;
+        setQuickBusy(false);
+      }
+    }
+  }
+
+  function endQuick() {
+    quickRequest.current?.abort();
+    quickRequest.current = null;
+    setQuickBusy(false);
+    setQuickError("");
+    SQuick([]);
+    SQD("");
   }
   function page(n) {
     update(
@@ -1143,6 +1212,7 @@ export function App() {
     );
   }
   function documents() {
+    const canDeleteFolder = db.folders.includes(folder) && !["All folders", "Uncategorized"].includes(folder);
     return (
       <div
         className="page"
@@ -1184,6 +1254,8 @@ export function App() {
             label={tr("New folder")}
             onClick={() => M({ type: "new-folder" })}
           />
+          {canDeleteFolder && <IB name="Trash2" label={tr("Delete folder {name}", {name: folderName(folder)})}
+            onClick={() => M({type: "delete-folder", folder})}/>}
           <div className="view-switch">
             <IB
               name="List"
@@ -1646,19 +1718,19 @@ export function App() {
             </div>
             <div className="chat-scroll" ref={chatPane} key={chatId} data-scroll-key={chatId} onScroll={rememberScroll}>
               {chat ? (
-                messages(chat)
+                messages(busy ? {...chat, messages:[...chat.messages, running[chatId]]} : chat)
               ) : (
                 <Empty title={tr("A question is a good beginning.")}>
                   {tr("Ask about this document, or highlight a passage.")}
                 </Empty>
               )}
               {busy && (
-                <p className="thinking">{tr("Preparing an example response…")}</p>
+                <p className="thinking" role="status">{tr(liveModel ? "Waiting for the model…" : "Preparing an example response…")}</p>
               )}
             </div>
             <div className="composer-wrap">
               <div className="composer">
-                {refs.map((r) => (
+                {!busy && refs.map((r) => (
                   <div className="composer-quote" key={r.id}>
                     <I name="Quote" size={16} />
                     <details><summary>{r.text}</summary><p>{r.text}</p>
@@ -1679,7 +1751,8 @@ export function App() {
                   placeholder={
                     actualParent ? tr("Explore this idea…") : docId ? tr("Ask about this document…") : tr("Discuss this course…")
                   }
-                  value={draft}
+                  value={busy ? "" : draft}
+                  disabled={busy}
                   onChange={(e) => SD(e.target.value)}
                   onKeyDown={(e) => {
                     if (
@@ -1714,7 +1787,7 @@ export function App() {
                 </div>
               </div>
               <div className="composer-note">
-                {tr("Demo responses · Always check the original source")}
+                {liveModel ? liveModel.label : tr("Demo responses · Always check the original source")}
               </div>
             </div>
           </section>
@@ -1855,6 +1928,13 @@ export function App() {
     return <WorkspaceSettings preferences={db.settings} themeColor={themeColor}
       changePreference={(key, value) => update(s => { s.settings[key] = value; })}
       resetAccent={() => update(s => { delete s.settings.accent; })}
+      modelConfig={modelConfig} updateModelConfig={change => update(s => {s.ai = change(s.ai || emptyAI);})}
+      apiKeys={apiKeys} setApiKey={(id, secret) => setApiKeys(previous => {
+        const next = {...previous};
+        if (secret) next[id] = secret;
+        else delete next[id];
+        return next;
+      })}
       exportData={exportData} openTrash={() => go("trash")} />;
   }
   function trash() {
@@ -1936,10 +2016,7 @@ export function App() {
         return;
       }
       M(null);
-      if (type === "quick") {
-        SQuick([]);
-        SQD("");
-      }
+      if (type === "quick") endQuick();
     };
     let title = "",
       body;
@@ -1968,9 +2045,12 @@ export function App() {
                 );
                 switchCourse(id);
               } else if (type === "new-folder") {
-                if (db.folders.includes(values.name.trim()))
+                const name = values.name.trim();
+                const reserved = ["All folders", "Uncategorized", "所有文件夹", "未分类"];
+                if ([...db.folders, ...reserved].some(folder => folder.toLowerCase() === name.toLowerCase()))
                   return notify("A folder with this name already exists.");
-                update((s) => s.folders.push(values.name.trim()));
+                update(s => s.folders.push(name));
+                SFolder(name);
               } else
                 update((s) => {
                   const item = s[modal.kind].find((x) => x.id === modal.id);
@@ -2157,6 +2237,29 @@ export function App() {
           )}
         </>
       );
+    } else if (type === "delete-folder") {
+      const name = modal.folder;
+      const count = db.documents.filter(document => document.folder === name).length;
+      title = tr("Delete folder {name}", {name: folderName(name)});
+      body = <>
+        <p>{count
+          ? tr("{count} documents in this folder will move to Uncategorized. The documents will be kept.", {count})
+          : tr("This folder is empty.")}</p>
+        <div className="modal-footer">
+          <B onClick={close}>{tr("Cancel")}</B>
+          <B className="btn danger" icon="Trash2" onClick={() => {
+            update(state => {
+              state.folders = state.folders.filter(folder => folder !== name);
+              for (const document of state.documents) {
+                if (document.folder === name) document.folder = "Uncategorized";
+              }
+            });
+            SFolder(count ? "Uncategorized" : "All folders");
+            M(null);
+            notify("Folder deleted");
+          }}>{tr("Delete folder")}</B>
+        </div>
+      </>;
     } else if (type === "add-exercises") {
       title = tr("Add exercises");
       body = <ExerciseImport onSave={items => {
@@ -2339,29 +2442,18 @@ export function App() {
               </Empty>
             )}
           </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!quickDraft.trim()) return;
-              SQuick([
-                ...quick,
-                { role: "user", text: quickDraft },
-                {
-                  role: "assistant",
-                  text: tr("Start with one concrete example, then test the idea against your course materials. This is a prepared prototype response."),
-                },
-              ]);
-              SQD("");
-            }}
-          >
+          {quickBusy && <p role="status">{tr("Waiting for the model…")}</p>}
+          {quickError && <p role="alert">{quickError}</p>}
+          <form onSubmit={event => { event.preventDefault(); sendQuick(); }}>
             <label className="search-input">
               <input
                 aria-label={tr("Quick question")}
                 placeholder={tr("Ask a quick question…")}
                 value={quickDraft}
+                disabled={quickBusy}
                 onChange={(e) => SQD(e.target.value)}
               />
-              <button className="send-button" aria-label={tr("Send quick question")}>
+              <button className="send-button" disabled={quickBusy || !quickDraft.trim()} aria-label={tr("Send quick question")}>
                 <I name="ArrowUp" />
               </button>
             </label>
@@ -2374,10 +2466,10 @@ export function App() {
                   title: quick[0]?.text.slice(0, 45) || "Quick question", messages: quick};
                 update((s) => s.chats.push(saved));
                 openChat(id, saved);
-                SQuick([]);
+                endQuick();
                 M(null);
               }}
-              disabled={!quick.length}
+              disabled={quickBusy || !quick.length}
             >
               {tr("Open full chat")}
               <I name="ArrowUpRight" size={16} />
@@ -2395,8 +2487,7 @@ export function App() {
             <B
               primary
               onClick={() => {
-                SQD("");
-                SQuick([]);
+                endQuick();
                 M(null);
               }}
             >

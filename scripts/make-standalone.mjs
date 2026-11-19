@@ -14,6 +14,13 @@ for(const url of [...css.matchAll(/url\(([^)]+)\)/g)]){
   const mime=name.endsWith('woff2')?'font/woff2':'font/woff';
   css=css.replace(url[0],`url(data:${mime};base64,${buffer.toString('base64')})`);
 }
+// The browser build downloads OCR assets on demand. Embed them for the standalone file.
+const ocrAsset = /"\/assets\/((?:worker\.min|tesseract-core-lstm\.wasm|(?:chi_sim|eng)\.traineddata)-[^"/]+\.(?:js|gz))"/g;
+for (const match of js.matchAll(ocrAsset)) {
+  const buffer = await fs.readFile(path.join(base, "assets", match[1]));
+  const type = match[1].endsWith(".gz") ? "application/gzip" : "text/javascript";
+  js = js.replace(match[0], JSON.stringify("data:" + type + ";base64," + buffer.toString("base64")));
+}
 js=js.replace(/<\/script/gi,'<\\/script');
 const logo=await fs.readFile(path.join(root,'src/assets/logo.svg'));
 const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AILearner</title><link rel="icon" href="data:image/svg+xml;base64,${logo.toString('base64')}"><style>${css}</style></head><body><div id="root"></div><script type="module" src="data:text/javascript;base64,${Buffer.from(js).toString('base64')}"></script></body></html>`;

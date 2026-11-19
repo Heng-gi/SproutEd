@@ -386,6 +386,12 @@ main {
   border-color: var(--fg);
   color: var(--inverse);
 }
+.btn.danger {
+  color: #a53131;
+  border-color: currentColor;
+}
+:root[data-theme="dark"] .btn.danger { color: #ffaba8; }
+.btn.danger:hover { background: var(--soft); }
 .btn.primary:hover {
   opacity: 0.85;
 }
@@ -756,16 +762,25 @@ main {
   margin-top: 28px;
   color: var(--muted);
 }
+.knowledge-list {
+  display: grid;
+  gap: 9px;
+}
 .knowledge-list > button {
   width: 100%;
   display: flex;
-  text-align: left;
-  gap: 28px;
-  padding: 28px 0;
-  border-bottom: 1px solid var(--line);
+  text-align: start;
+  gap: 20px;
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
 }
+.knowledge-list > button:hover { background: var(--surface); }
 .knowledge-list > button > div {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .knowledge-list h2 {
   font-size: 22px;
@@ -1848,7 +1863,8 @@ blockquote {
     grid-template-columns: 1fr;
   }
   .knowledge-list > button {
-    gap: 15px;
+    gap: 14px;
+    padding: 16px;
   }
   .knowledge-list h2 {
     font-size: 20px;
@@ -2348,6 +2364,9 @@ blockquote {
 .exercise-import { display: grid; gap: 14px; }
 .exercise-import textarea { resize: vertical; }
 .import-file { border: 1px dashed var(--line); border-radius: 8px; padding: 12px; }
+.import-file > span { display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.import-file small { font-size: 13px; color: var(--muted); }
+.exercise-import [role="alert"] { color: var(--fg); }
 .exercise-set { padding: 20px 0; border-bottom: 1px solid var(--line); }
 .exercise-set summary, .exercise-import summary { cursor: pointer; }
 .question-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); gap: 12px; }
@@ -2382,4 +2401,60 @@ blockquote {
   .setting-row { grid-template-columns: 1fr; gap: 9px; justify-items: start; }
   .workspace-search { padding: 0; }
   .search-filter-bar { padding-inline: 12px; }
+}
+
+.ai-settings { display: grid; gap: 14px; min-width: 0; }
+.ai-settings h3 { font-size: 16px; letter-spacing: normal; font-weight: 600; }
+.ai-default { border-bottom: 1px solid var(--line); }
+.ai-default strong, .ai-toggle strong { font-size: 15px; color: var(--fg); }
+.ai-settings small, .ai-help {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ai-default select { min-width: 0; max-width: 235px; }
+.ai-heading, .ai-connection > header, .ai-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ai-heading { justify-content: space-between; }
+.ai-heading .btn, .ai-settings .setting-button { white-space: nowrap; }
+.ai-connection, .ai-form {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.ai-connection > header > div, .ai-model-row > div:first-child { flex: 1; min-width: 0; }
+.ai-connection > header small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ai-model { padding-top: 10px; border-top: 1px solid var(--line); }
+.ai-model-row strong { font-size: 14px; overflow-wrap: anywhere; }
+.ai-model-row small { overflow-wrap: anywhere; }
+.ai-model > p { margin-top: 6px; font-size: 13px; }
+.ai-connection > .setting-button, .retrieval-form > .setting-button { justify-self: start; }
+.ai-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; justify-content: flex-end; }
+.ai-actions .setting-button { min-height: 33px; padding: 4px 9px; }
+.ai-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.ai-fields label { display: grid; align-content: start; gap: 5px; min-width: 0; font-size: 14px; font-weight: 500; }
+.ai-fields label small { font-weight: 400; }
+.ai-fields input, .ai-fields select { width: 100%; min-width: 0; font-weight: 400; }
+.ai-wide { grid-column: 1 / -1; }
+.ai-confirm, .ai-notice { background: var(--surface); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+.ai-confirm { margin-top: 8px; }
+.ai-confirm .ai-actions { margin-top: 8px; }
+.ai-toggle input { width: 20px; height: 20px; accent-color: var(--accent); }
+.ai-subheading { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 620px) {
+  .ai-default select { max-width: 100%; }
+  .ai-fields { grid-template-columns: minmax(0, 1fr); }
+  .ai-connection > header, .ai-model-row { flex-wrap: wrap; }
+  .ai-model-row > .ai-actions { flex-basis: 100%; justify-content: flex-start; }
 }

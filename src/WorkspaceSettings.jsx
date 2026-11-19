@@ -1,11 +1,14 @@
 import React, {useState} from "react";
-import {ArrowUpRight, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
+import {ArrowUpRight, Database, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
 import {useLanguage} from "./language";
+import {AIModelSettings} from "./AIModelSettings";
+import {RetrievalSettings} from "./RetrievalSettings";
 
 const sections = [
   ["Appearance", PanelTop],
   ["Language", Languages],
-  ["Assistant and search", Sparkles],
+  ["AI models", Sparkles],
+  ["RAG retrieval", Database],
   ["Privacy & data", Vault],
   ["About", Info],
 ];
@@ -17,7 +20,7 @@ function Row({label, detail, children}) {
   </div>;
 }
 
-export function WorkspaceSettings({preferences, themeColor, changePreference, resetAccent, exportData, openTrash}) {
+export function WorkspaceSettings({preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, setApiKey}) {
   const {t, language, toggleLanguage} = useLanguage();
   const [section, setSection] = useState("Appearance");
 
@@ -50,12 +53,10 @@ export function WorkspaceSettings({preferences, themeColor, changePreference, re
           <option value="en">English</option>
         </select>
       </Row>;
-      case "Assistant and search": return <>
-        <Row label={t("Assistant")} detail={t("Prepared responses for this prototype.")}><span>{t("Demo assistant")}</span></Row>
-        <Row label={t("Search scope")} detail={t("Filter results by course, type or date.")}><span>{t("Workspace")}</span></Row>
-      </>;
+      case "AI models": return <AIModelSettings config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys} setKey={setApiKey}/>;
+      case "RAG retrieval": return <RetrievalSettings config={modelConfig} updateConfig={updateModelConfig} openModels={() => setSection("AI models")}/>;
       case "Privacy & data": return <>
-        <p className="settings-note">{t("Prototype changes are stored in this browser. Uploaded file previews last until the page is closed. No live AI requests are sent.")}</p>
+        <p className="settings-note">{t("Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
         <Row label={t("Workspace export")}>
           <button className="setting-button" onClick={exportData}><Download size={16}/>{t("Export ZIP + JSON")}</button>
         </Row>
