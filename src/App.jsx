@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import {markItems, restoreItems} from "./itemRecovery";
+import React, { useState, useEffect, useRef, useMemo, useId } from "react";
 import {
   Archive,
   ArrowLeft,
@@ -123,11 +124,14 @@ import JSZip from "jszip";
 import "@fontsource/geist/latin-400.css";
 import "@fontsource/geist/latin-500.css";
 import "@fontsource/geist/latin-600.css";
-import { seed, uid, questions } from "./data";
+import { seed, uid, questions as examples } from "./data";
 import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
 import { HighlightDetails } from "./HighlightDetails";
+import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./LearningTools";
 import { WorkspaceSearch } from "./WorkspaceSearch";
+import { WorkspaceSettings } from "./WorkspaceSettings";
+import { SidebarResizeHandle, readSidebarWidth } from "./SidebarResizeHandle";
 import { PdfReader } from "./PdfReader";
 import { useLanguage } from "./language";
 import brandLogo from "./assets/logo.svg?inline";
@@ -169,7 +173,8 @@ function Empty({ title, children }) {
     </div>
   );
 }
-function Dialog({ title, children, close }) {
+function Dialog({ title, children, close, variant }) {
+  const titleId = useId();
   const {t: tr} = useLanguage();
   const r = useRef();
   useEffect(() => {
@@ -182,6 +187,8 @@ function Dialog({ title, children, close }) {
   return (
     <dialog
       ref={r}
+      className={variant}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -189,7 +196,7 @@ function Dialog({ title, children, close }) {
       onClick={(e) => e.target === r.current && close()}
     >
       <div className="modal-head">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <IB name="X" label={tr("Close dialog")} onClick={close} />
       </div>
       {children}
@@ -198,9 +205,23 @@ function Dialog({ title, children, close }) {
 }
 function stored() {
   try {
-    return (
-      JSON.parse(localStorage.getItem("learning-v1")) || structuredClone(seed)
-    );
+    const state = JSON.parse(localStorage.getItem("learning-v1")) || structuredClone(seed);
+    // Old prototypes saved empty conversations as soon as a pane opened.
+    const empty = new Map(state.chats.filter(c => !c.messages.length).map(c => [c.id, c.parent]));
+    if (empty.size) {
+      state.chats = state.chats.filter(c => !empty.has(c.id));
+      for (const chat of state.chats) {
+        const seen = new Set();
+        while (empty.has(chat.parent) && !seen.has(chat.parent)) {
+          seen.add(chat.parent);
+          chat.parent = empty.get(chat.parent) || null;
+        }
+      }
+      for (const mark of state.highlights) mark.chats = (mark.chats || []).filter(id => !empty.has(id));
+      for (const id of empty.keys()) if (state.drafts) delete state.drafts[id];
+      for (const visit of state.recent || []) if (empty.has(visit.chat)) visit.chat = null;
+    }
+    return state;
   } catch {
     return structuredClone(seed);
   }
@@ -209,45 +230,55 @@ export function App() {
   const { t: tr, display, aliases, language, toggleLanguage } = useLanguage();
   const [db, setDb] = useState(stored),
     [route, setRoute] = useState(location.hash.slice(1) || "home"),
-    [course, setCourse] = useState("parallel");
-  const [expanded, setExpanded] = useState(false),
+    [course, setCourse] = useState(() => db.recent?.[0]?.course || "parallel");
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
+  const [expanded, setExpanded] = useState(() => window.innerWidth >= 1100),
     [modal, M] = useState(null),
     [toast, T] = useState(""),
     [query, Q] = useState(""),
     [filter, F] = useState("All"),
     [folder, SFolder] = useState("All folders"),
     [grid, G] = useState(false);
-  const [docId, D] = useState("mpi"),
-    [chatId, rawC] = useState("chat-mpi"),
-    [draft, SD] = useState(""),
-    [refs, SR] = useState([]),
+  const [docId, D] = useState(() => db.recent?.length ? db.recent[0].doc : "mpi"),
+    [chatId, rawC] = useState(() => db.recent?.length ? db.recent[0].chat : "chat-mpi"),
+    [draft, SD] = useState(() => db.drafts?.[chatId]?.text || ""),
+    [refs, SR] = useState(() => db.drafts?.[chatId]?.refs || []),
     [selection, SS] = useState(null),
     [history, H] = useState(false),
     [zoom, Z] = useState(100),
     [focus, SFocus] = useState("split"),
     [mobile, SM] = useState("document"),
-    [busy, Busy] = useState(false);
+    [running, setRunning] = useState({});
   const [quick, SQuick] = useState([]),
     [quickDraft, SQD] = useState(""),
-    [tab, ST] = useState("Find questions"),
+    [tab, ST] = useState("Practice"),
     [session, PS] = useState(null),
     [answer, A] = useState(null),
     [checked, Check] = useState(false),
     [version, V] = useState(0),
-    [undo, U] = useState(null),
     [uploadedFiles, setUploadedFiles] = useState({});
   const [sourceView, setSourceView] = useState(null);
   const [pendingChat, setPendingChat] = useState(null);
+  const [treeSelectionVersion, setTreeSelectionVersion] = useState(0);
   const [motion, setMotion] = useState("");
+  const busy = Boolean(running[chatId]);
+  const questions = [...(course === "parallel" ? examples : []), ...(db.exercises || []).filter(q => q.course === course)];
+  const scrollPositions = useRef({});
+  const chatPane = useRef(null);
+  const followReply = useRef(null);
+  const [jump, setJump] = useState(null);
   function C(id) {
-    if (id !== chatId) {
+    setTreeSelectionVersion(version => version + 1);
+    if (!id || id !== chatId) {
+      followReply.current = null;
       const target = db.chats.find((item) => item.id === id);
       const currentDepth = path(chat).length;
       const targetDepth = path(target).length;
+      setJump(null);
       setMotion(targetDepth > currentDepth ? "deeper" : targetDepth < currentDepth ? "back" : "");
       setPendingChat(null);
-      SD("");
-      SR([]);
+      SD(db.drafts?.[id]?.text || "");
+      SR(db.drafts?.[id]?.refs || []);
       SS(null);
     }
     rawC(id);
@@ -268,10 +299,11 @@ export function App() {
       (x) => x.course === c.id && !x.trash && !x.archived,
     ),
     ks = db.knowledge.filter((x) => x.course === c.id && !x.merged);
-  const doc = db.documents.find((x) => x.id === docId),
+  const doc = db.documents.find((x) => x.id === (sourceView?.doc || docId) && !x.trash && !x.archived),
     chat = (pendingChat && pendingChat.id === chatId ? pendingChat : null) ||
       db.chats.find((x) => x.id === chatId && !x.trash),
-    parent = sourceView?.doc ? null : db.chats.find((x) => x.id === (sourceView?.chat || chat?.parent)),
+    actualParent = chats.find(x => x.id === chat?.parent),
+    parent = sourceView?.doc ? null : chats.find(x => x.id === sourceView?.chat) || actualParent,
     versions = db.summaries[c.id] || [],
     summary = versions[Math.min(version, versions.length - 1)];
   const documentMarks = useMemo(() => db.highlights.filter((h) =>
@@ -298,9 +330,8 @@ export function App() {
     timer.current = setTimeout(() => T(""), 4000);
   }
   function go(r) {
-    if (r !== "workspace" && pendingChat) {
-      C(pendingChat.parent || null);
-    }
+    if (r !== "workspace" && pendingChat) C(pendingChat.parent || null);
+    if (window.innerWidth <= 760) setExpanded(false);
     location.hash = r;
     setRoute(r);
     Q("");
@@ -358,14 +389,55 @@ export function App() {
     addEventListener("keydown", f);
     return () => removeEventListener("keydown", f);
   }, []);
+  useEffect(() => {
+    if (!chat?.messages.some(m => m.role === "assistant") || pendingChat) return;
+    update(s => {
+      s.drafts ||= {};
+      if (draft.trim() || refs.length) s.drafts[chatId] = {text: draft, refs};
+      else delete s.drafts[chatId];
+    });
+  }, [draft, refs, chatId]);
+  useEffect(() => {
+    if (route !== "workspace" || pendingChat || (!docId && !chatId)) return;
+    update(s => {
+      s.recent = [{doc: docId, chat: chatId, course, time: Date.now()},
+        ...(s.recent || []).filter(entry => entry.course !== course || (docId ? entry.doc !== docId : entry.chat !== chatId))].slice(0, 50);
+    });
+  }, [route, docId, chatId, pendingChat, course]);
+  React.useLayoutEffect(() => {
+    if (route !== "workspace") return;
+    const panes = document.querySelectorAll("[data-scroll-key]");
+    for (const pane of panes) pane.scrollTop = scrollPositions.current[pane.dataset.scrollKey] || 0;
+    const target = jump && document.getElementById(jump);
+    if (target) {
+      target.scrollIntoView({block:"center"});
+      for (const pane of panes) scrollPositions.current[pane.dataset.scrollKey] = pane.scrollTop;
+      target.animate?.([{backgroundColor:"var(--soft)"},{backgroundColor:"transparent"}], {duration:1300});
+      setJump(null);
+    }
+  }, [route, chatId, parent?.id, doc?.id, doc?.page, jump]);
+  React.useLayoutEffect(() => {
+    const pane = chatPane.current;
+    if (!pane || !chatId || followReply.current !== chatId) return;
+    pane.scrollTop = pane.scrollHeight;
+    if (!busy) followReply.current = null;
+  }, [chatId, chat?.messages.length, busy]);
+  function rememberScroll(e) {
+    if (e.currentTarget === chatPane.current && busy &&
+        e.currentTarget.scrollHeight - e.currentTarget.clientHeight - e.currentTarget.scrollTop > 80) {
+      followReply.current = null;
+    }
+    scrollPositions.current[e.currentTarget.dataset.scrollKey] = e.currentTarget.scrollTop;
+  }
   function switchCourse(id) {
+    PS(null);
+    ST("Practice");
     setCourse(id);
     V(0);
-    SR([]);
-    SD("");
+    SFolder("All folders");
     go("overview");
   }
-  function openDoc(id, page) {
+  function openDoc(id, page, {resume = true} = {}) {
     M(null);
     const d = db.documents.find((x) => x.id === id && !x.trash);
     if (!d) {
@@ -374,10 +446,12 @@ export function App() {
     }
     D(id);
     setCourse(d.course);
-    C(db.chats.find((x) => x.doc === id && !x.parent && !x.trash)?.id || null);
+    const available = db.chats.filter(x => x.doc === id && !x.trash && !x.archived);
+    const recent = db.recent?.find(entry => entry.doc === id);
+    const thread = resume ? available.find(x => x.id === recent?.chat) || available.find(x => !x.parent) : null;
+    C(thread?.id || null);
+    if (thread?.parent) setSourceView({doc:id});
     if (page) update((s) => (s.documents.find((x) => x.id === id).page = page));
-    SR([]);
-    SD("");
     SFocus("split");
     SM("document");
     go("workspace");
@@ -386,20 +460,17 @@ export function App() {
     const d = db.documents.find((x) => x.id === id && !x.trash);
     if (!d) return notify("Source unavailable");
     setSourceView({doc: id});
-    D(id);
     update((s) => (s.documents.find((x) => x.id === id).page = page));
     SFocus("split");
     SM("document");
     notify(tr("Opened {name}, page {page}", {name: d.name, page}));
   }
   function openChat(id, t = db.chats.find((x) => x.id === id)) {
-    if (!t) return;
+    if (!t || t.trash) return;
     M(null);
     C(id);
     setCourse(t.course);
     D(t.doc);
-    SD("");
-    SR([]);
     SM("chat");
     SFocus("split");
     go("workspace");
@@ -410,9 +481,12 @@ export function App() {
   }
   function openCitedChat(target, passage) {
     openChat(target.id, target);
-    if (passage.chat && passage.chat !== target.id) setSourceView({chat: passage.chat});
+    if (passage.chat) {
+      if (passage.chat !== target.id && target.parent !== passage.chat) setSourceView({chat: passage.chat});
+      if (passage.messageIndex != null) setJump("message-" + passage.chat + "-" + passage.messageIndex);
+    }
     if (passage.doc) {
-      D(passage.doc);
+
       if (!passage.chat) {
         setSourceView({doc: passage.doc});
         update((s) => {
@@ -429,17 +503,8 @@ export function App() {
   ) {
     D(document);
     const id = uid();
-    update((s) =>
-      s.chats.push({
-        id,
-        course: c.id,
-        doc: document,
-        parent: parentId,
-        title,
-        messages: [],
-      }),
-    );
     C(id);
+    setPendingChat({id, course: c.id, doc: document, parent: parentId, title, messages: []});
     SD("");
     SR([]);
     SM("chat");
@@ -465,7 +530,7 @@ export function App() {
     const sourceChat = origin === "doc" ? null : db.chats.find((item) => item.id === origin);
     SS({
       ...anchor,
-      doc: sourceChat ? sourceChat.doc : docId,
+      doc: sourceChat ? sourceChat.doc : doc?.id,
       page: doc?.page || 1,
       chat: origin === "doc" ? null : origin,
       messageIndex,
@@ -489,10 +554,12 @@ export function App() {
       const next = {
         id: uid(), course: c.id, doc: sel.doc,
         parent: action === "branch" ? sel.chat : null,
-        title: sel.text.slice(0, 44), messages: [],
+        title: tr("New conversation"), messages: [],
       };
+      D(next.doc);
       C(next.id);
       setPendingChat(next);
+      if (sel.chat) setJump("message-" + sel.chat + "-" + sel.messageIndex);
       setMotion(next.parent ? "deeper" : "");
       SR([ref]);
       SM("chat");
@@ -513,44 +580,53 @@ export function App() {
       id, course: c.id, doc: docId, parent: null, title: text.slice(0, 48), messages: [],
     };
     if (!chat) C(id);
-    update((s) => {
-      let t = s.chats.find((x) => x.id === id);
-      if (!t) {
-        t = {...newConversation, messages: []};
-        s.chats.push(t);
-      }
-      for (const ref of refs) {
-        let h = s.highlights.find((item) => item.id === ref.id);
-        if (!h) {
-          h = {...ref, chats: []};
-          s.highlights.push(h);
-        }
-        if (!h.chats.includes(id)) h.chats.push(id);
-      }
-      if (!t.messages.length) t.title = text.slice(0, 48);
-      t.messages.push({ role: "user", text, refs });
-    });
-    setPendingChat(null);
+    followReply.current = id;
+    const firstRound = !chat || Boolean(pendingChat);
+    const userMessage = {role:"user", text, refs};
+    if (firstRound) setPendingChat({...newConversation, title:text.slice(0,48), messages:[userMessage]});
     SD("");
     SR([]);
-    Busy(true);
+    setRunning(previous => ({...previous, [id]: true}));
+    function saveQuestion() {
+      update((s) => {
+        let t = s.chats.find((x) => x.id === id);
+        if (!t) {
+          t = {...newConversation, messages: []};
+          s.chats.push(t);
+        }
+        for (const ref of refs) {
+          let h = s.highlights.find((item) => item.id === ref.id);
+          if (!h) {
+            h = {...ref, chats: []};
+            s.highlights.push(h);
+          }
+          if (!h.chats.includes(id)) h.chats.push(id);
+        }
+        if (!t.messages.length) t.title = text.slice(0, 48);
+        t.updatedAt = Date.now();
+        t.messages.push({ role: "user", text, refs });
+      });
+    }
+    if (!firstRound) saveQuestion();
     setTimeout(() => {
+      if (firstRound) saveQuestion();
+      setPendingChat(current => current?.id === id ? null : current);
       update((s) => {
         const t = s.chats.find((x) => x.id === id);
         if (t)
           t.messages.push({
             role: "assistant",
-            text: "Let’s connect the idea to a concrete example.\n\nMPI_Alltoall sends a uniform number of elements to every destination. MPI_Alltoallv allows a different number for each destination.\n\nCounts describe the size of each block; displacements describe where the block begins. Try tracing four processes to see how the data moves.\n\nThis is a prepared prototype response, not a live AI answer.",
-            sources: docId ? [{ doc: docId, page: doc?.page || 1 }] : [],
+            text: docId === "mpi" ? "Let’s connect the idea to a concrete example.\n\nMPI_Alltoall sends a uniform number of elements to every destination. MPI_Alltoallv allows a different number for each destination.\n\nCounts describe the size of each block; displacements describe where the block begins. Try tracing four processes to see how the data moves.\n\nThis is a prepared prototype response, not a live AI answer." : tr("Your question is saved with its references. Live tutoring is not connected in this prototype."),
+            sources: docId === "mpi" ? [{ doc: newConversation.doc, page: db.documents.find(d => d.id === newConversation.doc)?.page || 1 }] : [],
           });
       });
-      Busy(false);
+      setRunning(previous => { const next = {...previous}; delete next[id]; return next; });
     }, 600);
   }
   function page(n) {
     update(
       (s) =>
-        (s.documents.find((x) => x.id === docId).page = Math.min(
+        (s.documents.find((x) => x.id === doc.id).page = Math.min(
           doc.pages,
           Math.max(1, n),
         )),
@@ -573,6 +649,7 @@ export function App() {
           pages: null,
           page: 1,
           folder: "Uncategorized",
+          updatedAt: Date.now(),
           opened: "Today",
           demo: false,
         }),
@@ -582,13 +659,7 @@ export function App() {
     notify("Files added to this course.");
   }
   function archive(kind, id) {
-    update((s) => {
-      s[kind].find((x) => x.id === id).archived = true;
-      if (kind === "chats") {
-        const ids = conversationSubtree(s.chats, [id]);
-        s.chats.forEach((chat) => {if (ids.has(chat.id)) chat.archived = true;});
-      }
-    });
+    update(s => markItems(s, kind, [id], "archived", uid()));
     M(null);
     notify("Archived. You can restore it in Archive & Trash.");
   }
@@ -596,24 +667,9 @@ export function App() {
     M({ type: "delete", kind, id });
   }
   function confirmRemove(include) {
-    update((s) => {
-      const { kind, id } = modal;
-      s[kind].find((x) => x.id === id).trash = true;
-      if (kind === "courses") {
-        s.documents
-          .filter((x) => x.course === id)
-          .forEach((x) => (x.trash = true));
-        s.chats.filter((x) => x.course === id).forEach((x) => (x.trash = true));
-      }
-      const roots = kind === "chats" ? [id] : kind === "documents" && include
-        ? s.chats.filter((chat) => chat.doc === id).map((chat) => chat.id) : [];
-      const ids = conversationSubtree(s.chats, roots);
-      s.chats.forEach((x) => {
-        if (ids.has(x.id)) x.trash = true;
-      });
-    });
+    update(s => markItems(s, modal.kind, [modal.id], "trash", uid(), include));
     M(null);
-    notify("Moved to Trash. Restore within 30 days.");
+    notify("Moved to Trash.");
     if (route === "workspace") go("documents");
   }
   async function exportData() {
@@ -660,7 +716,7 @@ export function App() {
                 <strong>{d.name}</strong>
                 <span>
                   {d.type} · {d.pages ? d.pages + " " + tr(d.type === "PDF" ? "pages" : "slides") + " · " : ""}
-                  {folderName(d.folder)}
+                  {folderName(d.folder)}{!d.demo && " · " + tr(d.type !== "PDF" ? "File listed only" : uploadedFiles[d.id] ? "Ready to read" : "Reselect PDF to read")}
                 </span>
               </div>
             </button>
@@ -726,13 +782,13 @@ export function App() {
   function messages(t) {
     return (
       <div className="messages">
-        {!t.messages.length && (
+        {!t.messages.length && !refs.length && (
           <Empty title={tr("Where would you like to begin?")}>
             {tr("Ask a question, or select a passage in your document.")}
           </Empty>
         )}
         {t.messages.map((m, i) => (
-          <div className={"message " + m.role} key={i}>
+          <div id={"message-" + t.id + "-" + i} className={"message " + m.role} key={i}>
             <div className="message-copy">
               {m.refs?.map((r, j) => (
                 <blockquote key={j}>{r.text}</blockquote>
@@ -781,9 +837,9 @@ export function App() {
                       className="quiet"
                       onClick={() =>
                         useSelection("branch", {
-                          text: m.text.split("\n\n")[0].slice(0, 220),
+                          text: m.text,
                           start: 0,
-                          end: Math.min(m.text.split("\n\n")[0].length, 220),
+                          end: m.text.length,
                           messageIndex: i,
                           doc: t.doc,
                           page: doc?.page || 1,
@@ -933,17 +989,36 @@ export function App() {
       </HighlightedDocument>
     );
   }
+  function continueLearning(scope) {
+    const visible = item => item && !item.trash && !item.archived;
+    const rows = (db.recent || []).filter(r => !scope || r.course === scope).flatMap(r => {
+      const owner = db.courses.find(x => x.id === r.course);
+      const document = db.documents.find(x => x.id === r.doc && visible(x));
+      const thread = db.chats.find(x => x.id === r.chat && visible(x));
+      if (!visible(owner) || (!document && !thread)) return [];
+      return [{owner,document,thread}];
+    }).slice(0,scope ? 1 : 3);
+    if (!rows.length) return null;
+    return <section className="section resume-section"><h2>{tr("Continue learning")}</h2>
+      {rows.map(({owner,document,thread}) => <button className="continue-row" key={thread?.id || document.id}
+        onClick={() => thread ? openChat(thread.id) : openDoc(document.id)}>
+        <span className="file-icon"><I name={thread ? "MessageCircle" : "FileText"}/></span>
+        <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),document?.name,document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
+        <span className="resume">{tr("Continue")}<I name="ArrowRight" size={18}/></span></button>)}
+    </section>;
+  }
   function home() {
     return (
       <div className="page home-page">
         {heading(
           tr("YOUR LEARNING SPACE"),
-          tr("A little more understanding, every day."),
+          tr("My workspace"),
           tr("Pick up where you left off, or start something new."),
           <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
             {tr("New course")}
           </B>,
         )}
+        {continueLearning()}
         <div className="section-title">
           <h2>{tr("My courses")}</h2>
           <span>
@@ -983,46 +1058,6 @@ export function App() {
               </div>
             ))}
         </div>
-        <section className="section">
-          <div className="section-title">
-            <h2>{tr("Continue learning")}</h2>
-            <span>{tr("Recently opened")}</span>
-          </div>
-          <button className="continue-row" onClick={() => openDoc("mpi")}>
-            <span className="file-icon">
-              <I name="FileText" size={26} />
-            </span>
-            <div>
-              <h3>{tr("MPI collective communication")}</h3>
-              <p>{tr("Parallel Programming · 6_MPI.pdf, page 32")}</p>
-            </div>
-            <span className="resume">
-              {tr("Continue")}
-              <I name="ArrowRight" size={18} />
-            </span>
-          </button>
-        </section>
-        <section className="section">
-          <h2>{tr("Recent activity")}</h2>
-          {[
-            "Explored uneven message sizes",
-            "Opened 7_pthreads.pdf",
-            "Reviewed collective communication",
-          ].map((t, i) => (
-            <button
-              className="activity-row"
-              key={t}
-              onClick={() =>
-                i === 1 ? openDoc("threads") : openChat("child-mpi")
-              }
-            >
-              <I name={i === 1 ? "FileText" : "MessageCircle"} />
-              <span>{tr(t)}</span>
-              <span className="muted">{i ? tr("Yesterday") : tr("Today")}</span>
-              <I name="ArrowUpRight" size={18} />
-            </button>
-          ))}
-        </section>
       </div>
     );
   }
@@ -1039,20 +1074,10 @@ export function App() {
             onClick={() => M({ type: "course-menu", id: c.id })}
           />,
         )}
-        <div className="overview-line">
-          <span>
-            <strong>{docs.length}</strong> {tr("documents")}
-          </span>
-          <span>
-            <strong>{ks.length}</strong> {tr("knowledge points")}
-          </span>
-          <span>
-            {db.practice.filter((p) => p.course === c.id).length} {tr("practice sessions")}
-          </span>
-        </div>
+        {continueLearning(c.id)}
         <section className="summary-preview">
           <div className="section-title">
-            <h2>{tr("Everything starts to connect.")}</h2>
+            <h2>{tr("Course summary")}</h2>
             <I name="Sparkles" size={22} />
           </div>
           <p>
@@ -1076,31 +1101,6 @@ export function App() {
             </button>
             <span>{versions.length} {tr("saved versions")}</span>
           </div>
-        </section>
-        <section className="section">
-          <h2>{tr("Continue learning")}</h2>
-          {docs[0] ? (
-            <button
-              className="continue-row"
-              onClick={() => openDoc(docs[0].id)}
-            >
-              <span className="file-icon">
-                <I name="FileText" size={24} />
-              </span>
-              <div>
-                <h3>{docs[0].name}</h3>
-                <p>{language === "zh" ? "第 " + docs[0].page + " 页，共 " + docs[0].pages + " 页" : "Page " + docs[0].page + " of " + docs[0].pages}</p>
-              </div>
-              <span className="resume">
-                {tr("Continue")}
-                <I name="ArrowRight" size={18} />
-              </span>
-            </button>
-          ) : (
-            <Empty title={tr("Make room for a new idea")}>
-              {tr("Add your first document.")}
-            </Empty>
-          )}
         </section>
         <section className="section">
           <h2>{tr("A good place to start")}</h2>
@@ -1137,7 +1137,7 @@ export function App() {
               {tr("View all")}
             </button>
           </div>
-          {chatRows(chats.filter((t) => !t.parent).slice(0, 3))}
+          {chatRows([...chats].sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 3))}
         </section>
       </div>
     );
@@ -1202,7 +1202,7 @@ export function App() {
         <div className="tabs">
           {["All", "PDF", "PPT"].map((f) => (
             <button
-              className={filter === f ? "active" : ""}
+              aria-pressed={filter === f} className={filter === f ? "active" : ""}
               key={f}
               onClick={() => F(f)}
             >
@@ -1228,6 +1228,17 @@ export function App() {
     );
   }
   function conversations() {
+    const term = query.trim().toLowerCase();
+    const matches = chats.filter(t => {
+      if (filter === "Documents" && !t.doc || filter === "Course" && t.doc) return false;
+      return [display(t,"title"), t.title, aliases(t,"title"), ...t.messages.map(m=>m.text)].join(" ").toLowerCase().includes(term);
+    });
+    const groups = new Map();
+    for (const thread of matches) {
+      const key = thread.doc || "";
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(thread);
+    }
     return (
       <div className="page">
         {heading(
@@ -1258,39 +1269,18 @@ export function App() {
           {["All", "Course", "Documents"].map((f) => (
             <button
               key={f}
-              className={filter === f ? "active" : ""}
+              aria-pressed={filter === f} className={filter === f ? "active" : ""}
               onClick={() => F(f)}
             >
               {tr(f)}
             </button>
           ))}
         </div>
-        {["Course conversations", ...docs.map((d) => d.name)]
-          .filter(
-            (g, i) =>
-              filter === "All" || (filter === "Course" ? i === 0 : i > 0),
-          )
-          .map((g) => {
-            const ts = chats
-              .filter((t) =>
-                g === "Course conversations"
-                  ? !t.doc
-                  : db.documents.find((d) => d.id === t.doc)?.name === g,
-              )
-              .filter((t) =>
-                (t.title + " " + aliases(t, "title") + " " + t.messages.map((m) => m.text).join(" "))
-                  .toLowerCase()
-                  .includes(query.toLowerCase()),
-              );
-            return (
-              ts.length > 0 && (
-                <section className="section" key={g}>
-                  <h2>{g === "Course conversations" ? tr(g) : g}</h2>
-                  {chatRows(ts, !query.trim())}
-                </section>
-              )
-            );
-          })}
+        {[...groups].map(([id,items]) => <section className="section" key={id}>
+          <h2>{id ? db.documents.find(d=>d.id===id)?.name || tr("Source unavailable") : tr("Course conversations")}</h2>
+          {chatRows(items, !term)}
+        </section>)}
+        {!!chats.length && !matches.length && <Empty title={tr("No matching results.")}><B onClick={() => {Q(""); F("All");}}>{tr("Clear search and filters")}</B></Empty>}
         {!chats.length && (
           <Empty title={tr("Start with a question")}>
             {tr("Conversations will be saved here.")}
@@ -1300,15 +1290,14 @@ export function App() {
     );
   }
   function knowledge() {
+    const visible = ks.filter(k => (!filter || filter === "All" || k.docs.includes(filter)) &&
+      [k.name,aliases(k,"name"),display(k,"description"),k.note].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
     return (
       <div className="page">
         {heading(
           display(c, "name"),
-          tr("Ideas that stay with you."),
+          tr("Knowledge"),
           tr("Knowledge connected to the places you learned it."),
-          <B icon="Combine" onClick={() => M({ type: "merge" })}>
-            {tr("Organize knowledge")}
-          </B>,
         )}
         <label className="search-input standalone">
           <I name="Search" />
@@ -1319,44 +1308,30 @@ export function App() {
             onChange={(e) => Q(e.target.value)}
           />
         </label>
+        {!!ks.length && <label className="knowledge-filter">{tr("Source document")} <select value={filter} onChange={e=>F(e.target.value)}>
+          <option value="All">{tr("All")}</option>{docs.filter(d=>ks.some(k=>k.docs.includes(d.id))).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
         <div className="knowledge-list">
-          {ks
-            .filter((k) => (k.name + " " + aliases(k, "name")).toLowerCase().includes(query.toLowerCase()))
-            .map((k, i) => (
+          {visible.map(k => (
               <button
                 key={k.id}
                 onClick={() => M({ type: "knowledge", id: k.id })}
               >
-                <span className="index">{String(i + 1).padStart(2, "0")}</span>
                 <div>
                   <h2>{display(k, "name")}</h2>
                   <p>{display(k, "description")}</p>
                   <span>
-                    {k.docs.length} {tr("sources ·")} {k.related.length} {tr("related concepts")}
+                    {docs.filter(d=>k.docs.includes(d.id)).map(d=>d.name).join(" · ")}
                   </span>
                 </div>
                 <I name="ArrowUpRight" />
               </button>
             ))}
         </div>
+        {!!ks.length && !visible.length && <Empty title={tr("No matching results.")}><B onClick={()=>{Q("");F("All");}}>{tr("Clear search and filters")}</B></Empty>}
         {!ks.length && (
           <Empty title={tr("Let ideas grow")}>
             {tr("Your course concepts will appear here as you learn.")}
           </Empty>
-        )}
-        {undo && (
-          <div className="inline-notice">
-            {tr("Knowledge points merged.")}
-            <button
-              onClick={() => {
-                update((s) => (s.knowledge = undo));
-                U(null);
-                notify("Merge undone");
-              }}
-            >
-              {tr("Undo merge")}
-            </button>
-          </div>
         )}
       </div>
     );
@@ -1380,7 +1355,7 @@ export function App() {
         s.practice.unshift({
           id: uid(),
           course: c.id,
-          date: "Nov 17, 2026",
+          date: new Date().toLocaleDateString(), updatedAt: Date.now(),
           results,
           score: scored.length
             ? Math.round(
@@ -1395,19 +1370,6 @@ export function App() {
     }
   }
   function practice() {
-    if (c.id !== "parallel")
-      return (
-        <div className="page">
-          {heading(
-            display(c, "name"),
-            tr("Make understanding stick."),
-            tr("Practice stays within this course."),
-          )}
-          <Empty title={tr("A fresh question bank")}>
-            {tr("Add course questions to start practicing. The included examples belong to Parallel Programming.")}
-          </Empty>
-        </div>
-      );
     if (session) {
       const q = session.list[session.index];
       return (
@@ -1437,7 +1399,7 @@ export function App() {
               {q.options.map((o, i) => (
                 <button
                   key={o}
-                  disabled={checked}
+                  disabled={checked} aria-pressed={answer === i}
                   className={`${answer === i ? "selected" : ""} ${checked && q.answer === i ? "correct" : ""}`}
                   onClick={() => A(i)}
                 >
@@ -1465,10 +1427,10 @@ export function App() {
                   ? answer === q.answer
                     ? tr("That’s right.")
                     : tr("Let’s look at the reasoning.")
-                  : tr("Compare your reasoning")}
+                  : tr(q.explanation ? "Compare your reasoning" : "Response recorded")}
               </h2>
-              <p>{tr(q.explanation)}</p>
-              {!q.options && (
+              <p>{tr(q.explanation || "No answer key")}</p>
+              {!q.options && q.explanation && (
                 <p className="muted">
                   {tr("Reference feedback only. Live AI grading is not connected.")}
                 </p>
@@ -1484,177 +1446,42 @@ export function App() {
               ? session.index === session.list.length - 1
                 ? tr("Finish practice")
                 : tr("Next question")
-              : tr("Check answer")}
+              : tr(q.options || q.explanation ? "Check answer" : "Save response")}
             <I name="ArrowRight" size={18} />
           </B>
         </div>
       );
     }
-    return (
-      <div className="page">
-        {heading(
-          display(c, "name"),
-          tr("Make understanding stick."),
-          tr("Find a question. Test an idea. Learn from the answer."),
-          <B primary icon="Play" onClick={() => startPractice()}>
-            {tr("Start practice")}
-          </B>,
-        )}
-        <div className="tabs">
-          {[
-            "Find questions",
-            "My question bank",
-            "Personalized",
-            "History",
-            "Mistakes",
-          ].map((t) => (
-            <button
-              key={t}
-              className={tab === t ? "active" : ""}
-              onClick={() => ST(t)}
-            >
-              {tr(t)}
-            </button>
-          ))}
-        </div>
-        {tab === "History" ? (
-          <>
-            {db.practice
-              .filter((p) => p.course === c.id)
-              .map((p) => (
-                <div className="list-row" key={p.id}>
-                  <I name="CheckCheck" />
-                  <div className="grow">
-                    <h3>{tr("Course practice")}</h3>
-                    <p>
-                      {p.date} · {p.results.length} {tr("questions")}
-                    </p>
-                  </div>
-                  <strong>
-                    {p.score === null ? tr("Unscored") : p.score + "%"}
-                  </strong>
-                </div>
-              ))}
-            {!db.practice.some((p) => p.course === c.id) && (
-              <Empty title={tr("Your progress starts here")}>
-                {tr("Complete a session to see your history.")}
-              </Empty>
-            )}
-          </>
-        ) : tab === "Personalized" ? (
-          <div className="summary-preview">
-            <h2>{tr("A little practice, where it matters.")}</h2>
-            <p>{tr("Choose a focus for your next session.")}</p>
-            <select id="practice-topic" aria-label={tr("Practice topic")}>
-              {["All topics", ...ks.map((k) => k.name)].map((t) => (
-                <option key={t} value={t}>{tr(t)}</option>
-              ))}
-            </select>
-            <div className="section">
-              <B
-                primary
-                onClick={() => {
-                  const value = document.querySelector("#practice-topic").value,
-                    list = questions.filter(
-                      (q) => value === "All topics" || q.topic === value,
-                    );
-                  list.length
-                    ? startPractice(list)
-                    : notify("No example questions for this topic yet.");
-                }}
-              >
-                {tr("Build a session")}
-              </B>
-            </div>
-          </div>
-        ) : (
-          <>
-            <label className="search-input standalone">
-              <I name="Search" />
-              <input
-                aria-label={tr("Search questions")}
-                placeholder={tr("Search example questions")}
-                value={query}
-                onChange={(e) => Q(e.target.value)}
-              />
-            </label>
-            <p className="muted">
-              {tr("Course-based examples · Live question search is not connected.")}
-            </p>
-            {questions
-              .filter((q) =>
-                tab === "My question bank"
-                  ? db.questions.includes(q.id)
-                  : tab === "Mistakes"
-                    ? db.practice.some(
-                        (p) =>
-                          p.course === c.id &&
-                          p.results.some((r) => r.id === q.id && r.score === 0),
-                      )
-                    : true,
-              )
-              .filter((q) =>
-                [q.title, q.topic, q.prompt, tr(q.title), tr(q.topic), tr(q.prompt)]
-                  .join(" ").toLowerCase().includes(query.trim().toLowerCase()),
-              )
-              .map((q) => (
-                <div className="question-row" key={q.id}>
-                  <div className="grow">
-                    <div className="eyebrow">{tr(q.topic)}</div>
-                    <h2>{tr(q.title)}</h2>
-                    <p>{tr(q.prompt)}</p>
-                    <span className="muted">
-                      {tr(q.kind)} · {q.source}
-                    </span>
-                  </div>
-                  <div className="question-actions">
-                    <IB
-                      name={
-                        db.questions.includes(q.id)
-                          ? "BookmarkCheck"
-                          : "Bookmark"
-                      }
-                      label={
-                        db.questions.includes(q.id)
-                          ? tr("Remove from bank")
-                          : tr("Save to bank")
-                      }
-                      onClick={() =>
-                        update(
-                          (s) =>
-                            (s.questions = s.questions.includes(q.id)
-                              ? s.questions.filter((x) => x !== q.id)
-                              : [...s.questions, q.id]),
-                        )
-                      }
-                    />
-                    <B onClick={() => startPractice([q])}>{tr("Try question")}</B>
-                  </div>
-                </div>
-              ))}
-            {tab === "My question bank" && !db.questions.length && (
-              <Empty title={tr("Keep a good question close")}>
-                {tr("Save examples to build your question bank.")}
-              </Empty>
-            )}
-          </>
-        )}
-      </div>
-    );
+    return <PracticeLibrary course={c} questions={questions} history={db.practice.filter(p => p.course === c.id)}
+      saved={db.questions} toggleSaved={id => update(s => {
+        s.questions = s.questions.includes(id) ? s.questions.filter(q => q !== id) : [...s.questions,id];
+      })} start={startPractice} add={() => M({type:"add-exercises"})} tab={tab} setTab={ST}/>;
   }
   function workspace() {
-    const ancestors = path(chat),
-      siblings = parent ? chats.filter((t) => t.parent === parent.id) : [];
+    const ancestors = path(chat);
+    const rootDocument = db.documents.find(d => d.id === docId);
+    const siblingsOf = node => {
+      if (!node) return [];
+      const list = chats.filter(t => t.doc === node.doc && (t.parent || null) === (node.parent || null));
+      return node.id === pendingChat?.id ? [...list, node] : list;
+    };
+    function chooseParent(node) {
+      if (node.id === parent?.id) return;
+      const child = chats.filter(t => t.parent === node.id).sort((a,b) => (b.updatedAt||0)-(a.updatedAt||0))[0];
+      if (child) openChat(child.id);
+      else newChat(node.doc, node.id, tr("New follow-up"));
+    }
     return (
       <div className={"workspace focus-" + focus + " mobile-" + mobile} data-motion={motion}>
         <div className="workspace-path">
           <button
             onClick={() => {
-              C(chats.find((t) => t.doc === docId && !t.parent)?.id);
+              if (docId) { openDoc(docId); return; }
+              C(chats.find((t) => !t.doc && !t.parent)?.id);
               SFocus("split");
             }}
           >
-            {doc?.name || tr("Course Assistant")}
+            {rootDocument?.name || tr("Course Assistant")}
           </button>
           {ancestors.map((t, i) => (
             <React.Fragment key={t.id}>
@@ -1668,50 +1495,31 @@ export function App() {
             </React.Fragment>
           ))}
           <span className="grow" />
-          <span className="demo-label">{tr("Demo workspace")}</span>
+
         </div>
         <div className="mobile-switch">
           <button
-            className={mobile === "document" ? "active" : ""}
+            aria-pressed={mobile === "document"} className={mobile === "document" ? "active" : ""}
             onClick={() => SM("document")}
           >
             {tr("Source")}
           </button>
           <button
-            className={mobile === "chat" ? "active" : ""}
+            aria-pressed={mobile === "chat"} className={mobile === "chat" ? "active" : ""}
             onClick={() => SM("chat")}
           >
             {tr("Conversation")}
           </button>
         </div>
         <div className="split-workspace" ref={split}>
-          {parent && <div className="ancestor-stack">
-            {ancestors.slice(0, -1).map((t) => (
-              <button
-                className="ancestor-strip"
-                key={t.id}
-                title={display(t, "title")}
-                aria-label={display(t, "title")}
-                onClick={() => C(t.id)}
-              >
-                <I name="ChevronRight" size={13} />
-                <span>{display(t, "title")}</span>
-              </button>
-            ))}</div>}
           <section className="reader-panel">
             <div className="panel-head">
-              <span>{parent ? display(parent, "title") : doc?.name || tr("Sources")}</span>
+              {parent ? <PeerTabs nodes={siblingsOf(parent)} current={parent} onChoose={chooseParent}/> : <span>{doc?.name || tr("Sources")}</span>}
               <div>
-                {parent && (
-                  <IB
-                    name="FileText"
-                    label={tr("Return to document")}
-                    onClick={() => C(ancestors[0]?.id)}
-                  />
-                )}
+                {(actualParent && doc || sourceView) && <button className="source-toggle" aria-pressed={Boolean(sourceView)} onClick={() => {setSourceView(sourceView ? null : {doc:docId}); SS(null);}}>{tr(sourceView ? "Restore conversation layout" : "View document")}</button>}
                 <IB
                   name="ListTree"
-                  label={tr("Document outline")}
+                  disabled={!doc || !!parent} label={tr("Document outline")}
                   onClick={() => M({ type: "outline" })}
                 />
                 <IB
@@ -1724,7 +1532,7 @@ export function App() {
               </div>
             </div>
             <div
-              className="reader-scroll"
+              className="reader-scroll" data-scroll-key={parent?.id || doc?.id + ":" + doc?.page} onScroll={rememberScroll}
               key={`${docId}-${doc?.demo ? doc.page : "pdf"}-${parent?.id || "doc"}`}
             >
               {parent ? messages(parent) : paper()}
@@ -1814,7 +1622,10 @@ export function App() {
           </div>
           <section className="chat-panel">
             <div className="panel-head">
-              <span>{display(chat, "title") || tr("New conversation")}</span>
+              <PeerTabs nodes={siblingsOf(chat)} current={chat} onChoose={node => {
+                if (node.id === chatId) setTreeSelectionVersion(version => version + 1);
+                else C(node.id);
+              }}/>
               <div>
                 <IB
                   name="History"
@@ -1823,8 +1634,8 @@ export function App() {
                 />
                 <IB
                   name="SquarePen"
-                  label={tr("New document conversation")}
-                  onClick={() => newChat()}
+                  label={tr("New sibling conversation")}
+                  onClick={() => newChat(docId, chat?.parent || null)}
                 />
                 <IB
                   name={focus === "chat" ? "Minimize2" : "Maximize2"}
@@ -1833,33 +1644,7 @@ export function App() {
                 />
               </div>
             </div>
-            {siblings.length > 1 &&
-              (siblings.length < 5 ? (
-                <div className="branch-tabs">
-                  {siblings.map((t) => (
-                    <button
-                      className={t.id === chatId ? "active" : ""}
-                      key={t.id}
-                      onClick={() => C(t.id)}
-                    >
-                      {display(t, "title")}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <select
-                  aria-label={tr("Switch branch")}
-                  value={chatId}
-                  onChange={(e) => C(e.target.value)}
-                >
-                  {siblings.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {display(t, "title")}
-                    </option>
-                  ))}
-                </select>
-              ))}
-            <div className="chat-scroll" key={chatId}>
+            <div className="chat-scroll" ref={chatPane} key={chatId} data-scroll-key={chatId} onScroll={rememberScroll}>
               {chat ? (
                 messages(chat)
               ) : (
@@ -1876,7 +1661,12 @@ export function App() {
                 {refs.map((r) => (
                   <div className="composer-quote" key={r.id}>
                     <I name="Quote" size={16} />
-                    <span>{r.text}</span>
+                    <details><summary>{r.text}</summary><p>{r.text}</p>
+                    {(r.chat || r.doc) && <button type="button" onClick={() => {
+                      if (r.chat) { if (r.chat !== chatId) setSourceView(r.chat === actualParent?.id ? null : {chat:r.chat});
+                        setJump("message-"+r.chat+"-"+r.messageIndex); SM(r.chat === chatId ? "chat" : "document");
+                      } else source(r.doc,r.page || 1);
+                    }}>{tr("Locate source")}</button>}</details>
                     <IB
                       name="X"
                       label={tr("Remove quote")}
@@ -1887,7 +1677,7 @@ export function App() {
                 <textarea
                   aria-label={tr("Message")}
                   placeholder={
-                    parent ? tr("Explore this idea…") : tr("Ask about this document…")
+                    actualParent ? tr("Explore this idea…") : docId ? tr("Ask about this document…") : tr("Discuss this course…")
                   }
                   value={draft}
                   onChange={(e) => SD(e.target.value)}
@@ -1970,14 +1760,17 @@ export function App() {
           </select>,
         )}
         <div className="summary-actions">
-          <B icon="MessageCircle" onClick={() => M({ type: "quick" })}>
-            {tr("Ask AI")}
+          <B icon="MessageCircle" disabled={!summary} onClick={() => {
+            newChat(null, null, tr("Course summary"));
+            SD(tr("About this course summary") + "\n\n" + display(summary, "text") + "\n\n");
+          }}>
+            {tr("Ask about this summary")}
           </B>
           <B icon="Pencil" onClick={() => M({ type: "edit-summary" })}>
             {tr("Edit")}
           </B>
           <B
-            icon={summary?.locked ? "LockKeyhole" : tr("Unlock")}
+            icon={summary?.locked ? "LockKeyhole" : "Unlock"}
             onClick={() => {
               if (!summary) return;
               update(
@@ -1996,7 +1789,7 @@ export function App() {
                 s.summaries[c.id] ||= [];
                 s.summaries[c.id].unshift({
                   id: uid(),
-                  date: "Nov 17, 2026",
+                  date: new Date().toLocaleDateString(),
                   text:
                     summary?.text ||
                     "This course brings together your documents, conversations, and key concepts. Add materials to develop the course outline.",
@@ -2059,168 +1852,10 @@ export function App() {
     );
   }
   function settings() {
-    return (
-      <div className="page">
-        {heading(
-          tr("YOUR WORKSPACE"),
-          tr("Make yourself at home."),
-          tr("Small adjustments for the way you like to learn."),
-        )}
-        <div className="settings-layout">
-          <nav>
-            {[
-              "Appearance",
-              "AI models",
-              "Retrieval",
-              "Personalization",
-              "Privacy & data",
-              "About",
-            ].map((t) => (
-              <a
-                key={t}
-                href={"#settings-" + t.split(" ")[0]}
-                onClick={(e) => {
-                  e.preventDefault();
-                  document
-                    .getElementById("setting-" + t)
-                    ?.scrollIntoView({ behavior: "smooth" });
-                }}
-              >
-                {tr(t)}
-              </a>
-            ))}
-          </nav>
-          <div className="settings-content">
-            <section id="setting-Appearance">
-              <h2>{tr("Appearance")}</h2>
-              <div className="setting-row">
-                <div>
-                  <h3>{tr("Theme")}</h3>
-                  <p>{tr("A quieter place to focus.")}</p>
-                </div>
-                <select
-                  aria-label={tr("Theme")}
-                  value={db.settings.theme}
-                  onChange={(e) =>
-                    update((s) => (s.settings.theme = e.target.value))
-                  }
-                >
-                  <option value="light">{tr("Light")}</option>
-                  <option value="dark">{tr("Dark")}</option>
-                  <option value="system">{tr("System")}</option>
-                </select>
-              </div>
-              <div className="setting-row">
-                <label htmlFor="theme-color">{tr("Theme color")}</label>
-                <div className="theme-color-controls">
-                  <input id="theme-color" type="color" value={themeColor}
-                    onInput={(e) => {
-                      const color = e.currentTarget.value;
-                      update((s) => {s.settings.accent = color;});
-                    }} />
-                  <button type="button" className="link" disabled={!db.settings.accent}
-                    onClick={() => update((s) => {delete s.settings.accent;})}>{tr("Reset to default")}</button>
-                </div>
-              </div>
-              <div className="setting-row">
-                <div>
-                  <h3>{tr("Text size")}</h3>
-                  <p>{tr("Comfortable, readable, yours.")}</p>
-                </div>
-                <select
-                  aria-label={tr("Text size")}
-                  value={db.settings.fontSize}
-                  onChange={(e) =>
-                    update(
-                      (s) => (s.settings.fontSize = Number(e.target.value)),
-                    )
-                  }
-                >
-                  {[16, 17, 18, 20].map((n) => (
-                    <option key={n} value={n}>
-                      {n}px
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="type-preview">
-                {tr("A little more understanding, every day.")}
-              </div>
-            </section>
-            <section id="setting-AI models">
-              <h2>{tr("AI models")}</h2>
-              <div className="setting-row">
-                <div>
-                  <h3>{tr("Assistant")}</h3>
-                  <p>{tr("Prepared responses for this prototype.")}</p>
-                </div>
-                <span>{tr("Demo assistant")}</span>
-              </div>
-              <B
-                icon="Settings2"
-                onClick={() =>
-                  notify(
-                    "Live model configuration will be added when the backend is connected.",
-                  )
-                }
-              >
-                {tr("Model configuration")}
-              </B>
-            </section>
-            <section id="setting-Retrieval">
-              <h2>{tr("Retrieval")}</h2>
-              <p>
-                {tr("Answers use the current course as their context. Source references stay connected to documents and page numbers.")}
-              </p>
-              <div className="setting-row">
-                <h3>{tr("Search scope")}</h3>
-                <span>{tr("Current course")}</span>
-              </div>
-            </section>
-            <section id="setting-Personalization">
-              <h2>{tr("Personalization")}</h2>
-              <p>
-                {tr("Use the language button in the top bar. Knowledge is organized by course.")}
-              </p>
-            </section>
-            <section id="setting-Privacy & data">
-              <h2>{tr("Privacy & data")}</h2>
-              <p>
-                {tr("Prototype changes are stored in this browser. Uploaded file previews last until the page is closed. No live AI requests are sent.")}
-              </p>
-              <div className="setting-row">
-                <h3>{tr("Workspace export")}</h3>
-                <B icon="Download" onClick={exportData}>
-                  {tr("Export ZIP + JSON")}
-                </B>
-              </div>
-              <div className="setting-row">
-                <h3>{tr("Recovery period")}</h3>
-                <span>{tr("30 days")}</span>
-              </div>
-              <B icon="Trash2" onClick={() => go("trash")}>
-                {tr("Open Archive & Trash")}
-              </B>
-            </section>
-            <section id="setting-About">
-              <h2>{tr("About")}</h2>
-              <p>{tr("Personal Learning Assistant · Frontend prototype")}</p>
-              <p>
-                {tr("Typography and neutral surfaces informed by the open-source DeepTutor project.")}
-              </p>
-              <a
-                className="link"
-                href="https://github.com/HKUDS/DeepTutor"
-                target="_blank"
-                rel="noreferrer"
-              >
-                {tr("Explore DeepTutor")} <I name="ArrowUpRight" size={16} />
-              </a>
-            </section>
-          </div>
-        </div>
-      </div>
-    );
+    return <WorkspaceSettings preferences={db.settings} themeColor={themeColor}
+      changePreference={(key, value) => update(s => { s.settings[key] = value; })}
+      resetAccent={() => update(s => { delete s.settings.accent; })}
+      exportData={exportData} openTrash={() => go("trash")} />;
   }
   function trash() {
     return (
@@ -2228,13 +1863,13 @@ export function App() {
         {heading(
           tr("WORKSPACE"),
           tr("Room to change your mind."),
-          tr("Deleted items can be restored for 30 days."),
+          tr("Restore items moved together and their parent folders."),
         )}
         <div className="tabs">
           {["All", "Trash", "Archive"].map((t) => (
             <button
               key={t}
-              className={filter === t ? "active" : ""}
+              aria-pressed={filter === t} className={filter === t ? "active" : ""}
               onClick={() => F(t)}
             >
               {tr(t)}
@@ -2269,11 +1904,7 @@ export function App() {
                 <B
                   icon="Undo2"
                   onClick={() => {
-                    update((s) => {
-                      const item = s[kind].find((t) => t.id === x.id);
-                      item.trash = false;
-                      item.archived = false;
-                    });
+                    update(s => restoreItems(s, kind, x.id));
                     notify("Restored");
                   }}
                 >
@@ -2328,6 +1959,7 @@ export function App() {
                 const id = uid();
                 update((s) =>
                   s.courses.push({
+                    updatedAt:Date.now(),
                     id,
                     name: values.name.trim(),
                     description: values.description,
@@ -2342,6 +1974,7 @@ export function App() {
               } else
                 update((s) => {
                   const item = s[modal.kind].find((x) => x.id === modal.id);
+                  item.updatedAt = Date.now();
                   if (modal.kind === "chats") item.title = values.name.trim();
                   else item.name = values.name.trim();
                 });
@@ -2524,11 +2157,17 @@ export function App() {
           )}
         </>
       );
+    } else if (type === "add-exercises") {
+      title = tr("Add exercises");
+      body = <ExerciseImport onSave={items => {
+        update(s => { s.exercises ||= []; s.exercises.push(...items.map(q => ({...q, course:c.id, updatedAt:Date.now()}))); });
+        M(null); ST("Practice"); notify("Exercises added");
+      }}/>;
     } else if (type === "search") {
       title = modal.scope ? tr("Search this course") : tr("Search your workspace");
-      body = <WorkspaceSearch db={db} courseId={modal.scope ? c.id : null}
+      body = <WorkspaceSearch restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c.id : null}
         openCourse={(id) => {switchCourse(id); M(null);}}
-        openDocument={openDoc} openChat={openChat}
+        openDocument={openDoc} openChat={(id,index) => {openChat(id); if(index >= 0) setJump("message-"+id+"-"+index);}}
         openKnowledge={(id) => {
           const item = db.knowledge.find((k) => k.id === id);
           if (item.course !== c.id) switchCourse(item.course);
@@ -2541,9 +2180,7 @@ export function App() {
         <>
           <p className="lead">{display(k, "description")}</p>
           <h3>{tr("Source documents")}</h3>
-          {docRows(
-            db.documents.filter((d) => k.docs.includes(d.id) && !d.trash),
-          )}
+          {docs.filter(d => k.docs.includes(d.id)).map(d => <B key={d.id} icon="FileText" onClick={() => openDoc(d.id)}>{d.name}</B>)}
           <h3>{tr("Related concepts")}</h3>
           <div className="summary-topics">
             {db.knowledge
@@ -2563,11 +2200,7 @@ export function App() {
               aria-label={tr("Knowledge notes")}
               value={k.note}
               onChange={(e) =>
-                update(
-                  (s) =>
-                    (s.knowledge.find((x) => x.id === k.id).note =
-                      e.target.value),
-                )
+                update(s => Object.assign(s.knowledge.find(x => x.id === k.id), {note:e.target.value, updatedAt:Date.now()}))
               }
               placeholder={tr("Make this idea your own…")}
             />
@@ -2576,7 +2209,7 @@ export function App() {
             primary
             onClick={() => {
               D(k.docs[0]);
-              newChat(k.docs[0], null, k.name);
+              newChat(k.docs[0] || null, null, k.name);
               SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
               M(null);
             }}
@@ -2584,51 +2217,6 @@ export function App() {
             {tr("Ask about this concept")}
           </B>
         </>
-      );
-    } else if (type === "merge") {
-      title = tr("Organize knowledge");
-      body = (
-        <form
-          onSubmit={(e) =>
-            form(e, (v) => {
-              if (v.from === v.into)
-                return notify("Choose two different concepts.");
-              U(structuredClone(db.knowledge));
-              update((s) => {
-                const from = s.knowledge.find((k) => k.id === v.from),
-                  into = s.knowledge.find((k) => k.id === v.into);
-                from.merged = into.id;
-                into.docs = [...new Set([...into.docs, ...from.docs])];
-                into.related = [
-                  ...new Set([...into.related, ...from.related]),
-                ].filter((id) => id !== into.id && id !== from.id);
-              });
-              M(null);
-              notify("Concepts merged. Undo is available below the list.");
-            })
-          }
-        >
-          <p>
-            {tr("Review related concepts before combining them. In the full app, high-confidence synonym matches can merge automatically, with undo.")}
-          </p>
-          {["from", "into"].map((n) => (
-            <label key={n}>
-              {n === "from" ? tr("Merge this concept") : tr("Into this concept")}
-              <select name={n}>
-                {ks.map((k) => (
-                  <option value={k.id} key={k.id}>
-                    {display(k, "name")}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-          <div className="modal-footer">
-            <B primary type="submit" disabled={ks.length < 2}>
-              {tr("Merge concepts")}
-            </B>
-          </div>
-        </form>
       );
     } else if (type === "edit-summary") {
       title = tr("Edit course summary");
@@ -2640,7 +2228,7 @@ export function App() {
                 s.summaries[c.id] ||= [];
                 s.summaries[c.id].unshift({
                   id: uid(),
-                  date: "Nov 17, 2026",
+                  date: new Date().toLocaleDateString(),
                   text: v.text,
                   locked: summary?.locked || false,
                 });
@@ -2707,7 +2295,7 @@ export function App() {
       function removeMark(withChats) {
         update((s) => {
           s.highlights = s.highlights.filter((h) => h.id !== mark.id);
-          if (withChats) s.chats.forEach((item) => {if (ids.has(item.id)) item.trash = true;});
+          if (withChats) markItems(s, "chats", [...ids], "trash", uid());
         });
         if (withChats && (ids.has(chatId) || ids.has(pendingChat?.parent))) {
           const ancestor = path(chat).reverse().find((item) => !ids.has(item.id) && !item.trash && item.id !== pendingChat?.id);
@@ -2782,7 +2370,7 @@ export function App() {
             <B
               onClick={() => {
                 const id = uid();
-                const saved = {id, course: c.id, doc: null, parent: null,
+                const saved = {id, updatedAt:Date.now(), course: c.id, doc: null, parent: null,
                   title: quick[0]?.text.slice(0, 45) || "Quick question", messages: quick};
                 update((s) => s.chats.push(saved));
                 openChat(id, saved);
@@ -2819,7 +2407,7 @@ export function App() {
       );
     }
     return (
-      <Dialog key={type} title={title} close={close}>
+      <Dialog key={type} title={title} close={close} variant={type === "search" ? "workspace-search" : undefined}>
         {body}
       </Dialog>
     );
@@ -2840,22 +2428,16 @@ export function App() {
     return {"aria-label": label, "data-rail-tip": expanded ? undefined : label, title: undefined};
   }
   return (
-    <div className={"app " + (expanded ? "nav-expanded" : "")}>
+    <div className={"app " + (expanded ? "nav-expanded" : "")} style={{"--sidebar-width": sidebarWidth + "px"}}>
       <aside className="sidebar">
-        <button
-          className="brand"
-          {...railLabel("My workspace")}
-          onClick={() => go("home")}
-        >
-          <span role="img" aria-label="AILearner" className="brand-mark" style={{"--brand-image": `url("${brandLogo}")`}} />
-          {expanded && <strong>AILearner</strong>}
-        </button>
-        <IB
-          name={expanded ? "PanelLeftClose" : "PanelLeftOpen"}
-          label={tr("Toggle navigation")}
-          {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")}
-          onClick={() => setExpanded(!expanded)}
-        />
+        <div className="sidebar-header">
+          <button className="brand" {...railLabel("My workspace")} onClick={() => go("home")}>
+            <span role="img" aria-label="AILearner" className="brand-mark" style={{"--brand-image": 'url("' + brandLogo + '")'}} />
+            {expanded && <strong>AILearner</strong>}
+          </button>
+          <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
+            {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
+        </div>
         <nav>
           <button
             className={route === "home" ? "active" : ""}
@@ -2880,6 +2462,8 @@ export function App() {
             </button>
           ))}
         </nav>
+        {expanded && route === "workspace" && <ReadingTree docs={docs} chats={chats} docId={docId}
+          chatId={pendingChat ? pendingChat.parent : chatId} selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat} />}
         <div className="sidebar-bottom">
           <button
             {...railLabel("Archive & Trash")}
@@ -2902,6 +2486,7 @@ export function App() {
           <div className="avatar">W</div>
         </div>
       </aside>
+      {expanded && <SidebarResizeHandle width={sidebarWidth} setWidth={setSidebarWidth}/>}
       <div className="app-main">
         <header className="topbar">
           <div className="top-context">
@@ -2929,14 +2514,15 @@ export function App() {
             </button>
             <button
               aria-label={tr("Search workspace")}
+              aria-keyshortcuts="Control+K Meta+K"
+              title={tr("Search workspace")}
               className="search-launch"
               onClick={() => {
                 M({ type: "search" });
               }}
             >
               <I name="Search" size={19} />
-              <span>{tr("Search anything")}</span>
-              <kbd>{/Mac|iPad|iPhone/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+              <span>{tr("Search")}</span>
             </button>
             <IB
               name="Sparkles"
@@ -3004,12 +2590,11 @@ export function App() {
           style={{ left: selection.left, top: selection.top }}
           onMouseDown={(e) => e.preventDefault()}
         >
-          {![...db.highlights, ...refs].some((h) => sameAnchor(h, selection)) &&
-            <button onClick={() => useSelection("highlight")}>{tr("Highlight")}</button>}
           <button onClick={() => useSelection("quote")}>
-            {tr("Quote")}
+            {tr("Quote in message")}
           </button>
-          <button onClick={() => useSelection("branch")}>{tr("New follow-up")}</button>
+          <button onClick={() => useSelection("branch")}>{tr("Start a new conversation")}</button>
+          {![...db.highlights, ...refs].some(h => sameAnchor(h,selection)) && <button onClick={()=>useSelection("highlight")}>{tr("Highlight")}</button>}
           <IB name="X" label={tr("Dismiss selection")} onClick={() => SS(null)} />
         </div>
       )}
