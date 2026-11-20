@@ -1235,7 +1235,7 @@ export function App() {
       return [{owner,document,thread}];
     }).slice(0,scope ? 1 : 3);
     if (!rows.length) return null;
-    return <section className={"section resume-section" + (scope ? " course-resume" : "")}><h2>{tr("Continue learning")}</h2>
+    return <section className="section resume-section"><h2>{tr("Continue learning")}</h2>
       {rows.map(({owner,document,thread}) => <button className="continue-row" key={thread?.id || document.id}
         onClick={() => thread ? openChat(thread.id) : openDoc(document.id)}>
         <span className="file-icon"><I name={thread ? "MessageCircle" : "FileText"}/></span>

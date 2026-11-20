@@ -2452,13 +2452,14 @@ mark[data-annotation="combined"] {
 .question-link { display: block; flex: 1; text-align: left; padding: 12px 0; }
 .question-row > button:last-child { font-size: 13px; white-space: nowrap; color: var(--muted); }
 .resume-section { margin-bottom: 22px; }
-.course-resume .continue-row {
+.resume-section .continue-row {
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: clamp(14px, 2vw, 22px) clamp(16px, 2.4vw, 30px);
 }
-.course-resume .continue-row > div { min-width: 0; overflow-wrap: anywhere; }
-.course-resume .resume { flex-shrink: 0; }
+.resume-section .continue-row + .continue-row { margin-top: 10px; }
+.resume-section .continue-row > div { min-width: 0; overflow-wrap: anywhere; }
+.resume-section .resume { flex-shrink: 0; }
 .note-hover-card {
   position: fixed;
   z-index: 22;
