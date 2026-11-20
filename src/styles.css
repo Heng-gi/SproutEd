@@ -2311,7 +2311,86 @@ blockquote {
 .peer-tabs button { flex: 0 0 auto; max-width: 17ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: 100%; border-bottom: 2px solid transparent; font-size: 14px; color: var(--muted); }
 .peer-tabs button[aria-pressed=true] { border-color: currentColor; color: var(--fg); font-weight: 600; }
 .panel-head > div:last-child:not(.peer-tabs) { flex-shrink: 0; }
-.source-toggle { font-size: 13px; padding: 5px 8px; background: var(--soft); border-radius: 6px; }
+.source-switch { display: inline-flex; align-items: stretch; background: var(--soft); border-radius: 6px; }
+.source-toggle, .source-jump { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; min-height: 29px; font-size: 12px; white-space: nowrap; }
+.source-toggle { border-radius: 6px; }
+.source-jump { position: relative; margin: 0; cursor: pointer; border-radius: 5px; }
+.source-toggle + .source-jump { border-inline-start: 1px solid var(--line); border-radius: 0 6px 6px 0; padding-inline: 5px; }
+.source-jump select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.source-jump:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.study-topics {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 5px clamp(8px, 1.2vw, 20px);
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+.study-topics { flex-wrap: wrap; gap: 4px 6px; }
+.study-topics-label, .study-topic { display: inline-flex; align-items: center; gap: 4px; }
+.study-topics-label { margin-inline-end: 2px; }
+.study-topic, .study-topic-add {
+  min-height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+}
+.study-topic { padding: 2px 7px; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.study-topic-add { display: grid; width: 26px; place-items: center; }
+.study-topic-add svg { width: 13px; height: 13px; }
+.study-topic:hover, .study-topic-add:hover, .attachment-picker button[aria-pressed="true"] { background: var(--soft); }
+.topic-suggestion { background: var(--bg); color: var(--muted); }
+.topic-status { padding: 2px 4px; }
+.composer-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.composer-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 3px 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.composer-file > svg { flex-shrink: 0; }
+.composer-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-file .icon-btn { width: 24px; height: 24px; flex-shrink: 0; }
+.composer-file .icon-btn svg { width: 13px; }
+.composer-file small, .attachment-picker small { display: block; white-space: normal; color: var(--muted); }
+.attached-sources { margin-bottom: 7px; }
+.attachment-picker-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+.attachment-picker-head > span { font-size: 12px; color: var(--muted); }
+.attachment-picker { max-height: 42vh; overflow: auto; }
+.attachment-picker button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.attachment-picker button:disabled { opacity: .65; }
+.annotation-note {
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--annotation-line);
+  background: var(--surface);
+  margin-block: 12px;
+}
+.annotation-note p { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.knowledge-review { display: grid; gap: 10px; }
+.knowledge-review fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+.knowledge-review legend label { display: flex; align-items: center; gap: 5px; font-size: 13px; margin: 0; }
+.knowledge-review legend input { width: auto; }
+.extracted-paper { min-height: 0; }
+.extracted-paper p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.selection-menu { max-width: min(432px, calc(100vw - 16px)); }
+:root { --annotation-fill: #e4d6fe; --annotation-line: #693fac; }
+[data-theme="dark"] { --annotation-line: #9b70dc; }
+.paper mark[data-annotation="note"], .message-body mark[data-annotation="note"] { background: var(--annotation-fill); }
+.pdf-text mark[data-annotation="note"] { background: rgb(174 135 245 / .46); }
+mark[data-annotation="combined"] {
+  box-shadow: inset 0 -2px var(--annotation-line);
+}
 .reading-tree {
   width: 100%;
   min-height: 0;
@@ -2373,6 +2452,35 @@ blockquote {
 .question-link { display: block; flex: 1; text-align: left; padding: 12px 0; }
 .question-row > button:last-child { font-size: 13px; white-space: nowrap; color: var(--muted); }
 .resume-section { margin-bottom: 22px; }
+.course-resume .continue-row {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: clamp(14px, 2vw, 22px) clamp(16px, 2.4vw, 30px);
+}
+.course-resume .continue-row > div { min-width: 0; overflow-wrap: anywhere; }
+.course-resume .resume { flex-shrink: 0; }
+.note-hover-card {
+  position: fixed;
+  z-index: 22;
+  max-height: 145px;
+  overflow: auto;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 18px #0002;
+  font-size: 12px;
+  line-height: 1.55;
+  overscroll-behavior: contain;
+}
+.note-hover-card strong { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; }
+.note-hover-card p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.attachment-hint { font-size: 12px; color: var(--muted); margin: 0 0 14px; }
+.attachment-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+dialog > label.attachment-course { flex-direction: row; align-items: center; font-size: 13px; }
+.attachment-course select { flex: 1; min-width: 0; }
+#concept-note { width: 100%; display: block; margin-bottom: 16px; }
 .message:target, .message[data-hit=true] { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-height: 700px) {
   .sidebar:has(.reading-tree) { justify-content: flex-start; }

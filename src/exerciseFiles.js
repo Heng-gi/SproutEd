@@ -125,7 +125,7 @@ async function readOffice(file, type, recognize, signal, progress) {
   return pages.join("\n\n");
 }
 
-export async function readExerciseFile(file, signal, progress) {
+export async function readLearningDocument(file, signal, progress = () => {}) {
   const type = file.name.split(".").pop().toLowerCase();
   let worker;
   let stopRecognition;
@@ -181,11 +181,15 @@ export async function readExerciseFile(file, signal, progress) {
     else throw new ExerciseFileError("Choose a PDF, PPTX, DOCX, image, or text file.");
     signal.throwIfAborted();
     if (!text.trim()) throw new ExerciseFileError("No readable text was found. Try a clearer image or paste the questions.");
-    return organizeExerciseText(text);
+    return text.trim();
   } catch (error) {
     if (signal.aborted || error instanceof ExerciseFileError) throw error;
     throw new ExerciseFileError("This file could not be read. Try another file or paste the questions.", {cause:error});
   } finally {
     await worker?.terminate();
   }
+}
+
+export async function readExerciseFile(file, signal, progress) {
+  return organizeExerciseText(await readLearningDocument(file, signal, progress));
 }

@@ -20,6 +20,7 @@ export function HighlightedDocument({ as: Element = 'article', children, highlig
         offset = end;
         return highlightSegments(text, start, ranges, choicesById).map((part, i) => part.ids.length
           ? <mark key={i} tabIndex={0} aria-haspopup="dialog" data-highlight-id={part.ids[0]}
+              data-highlight-ids={JSON.stringify(part.ids)} data-annotation={part.annotation} aria-label={part.annotation ? t("Passage with a note") + " · " + part.text : undefined}
               onClick={() => { if (!window.getSelection()?.toString().trim()) onOpenHighlight(part.ids); }}
               onKeyDown={(e) => {if (e.target === e.currentTarget && ["Enter", " "].includes(e.key)) {e.preventDefault(); onOpenHighlight(part.ids);}}}>
               {part.text}{part.count && <i className="highlight-count-anchor">

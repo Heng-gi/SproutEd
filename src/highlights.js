@@ -15,6 +15,11 @@ export function highlightSegments(text, offset, ranges, choicesById) {
     const active = hits.filter((r) => r.start < to && r.end > from);
     const ids = active.map((r) => r.id);
     const part = {text: text.slice(from - offset, to - offset), ids};
+    if (active.some(mark => mark.note)) {
+      const highlighted = active.some(mark => mark.manual !== false ||
+        choicesById?.get(mark.id)?.some(choice => choice.chat));
+      part.annotation = highlighted ? "combined" : "note";
+    }
     // A text node or PDF glyph span may end in the middle of the same overlap.
     if (ids.length && (active.some((r) => r.end === to) || ranges.some((r) => r.start === to))) {
       const count = ids.reduce((total, id) => total + (choicesById?.get(id)?.length || 1), 0);

@@ -37,6 +37,10 @@ function paintMarks(layer, highlights, choicesById, t) {
           mark.dataset.highlightIds = JSON.stringify(part.ids);
           mark.tabIndex = 0;
           mark.setAttribute("aria-haspopup", "dialog");
+          if (part.annotation) {
+            mark.dataset.annotation = part.annotation;
+            mark.setAttribute("aria-label", t("Passage with a note") + " · " + part.text);
+          }
           mark.textContent = part.text;
           if (part.count) {
             const anchor = document.createElement("i");
