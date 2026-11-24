@@ -63,10 +63,12 @@ function paintMarks(layer, highlights, choicesById, t) {
   }
 }
 
-export function PdfReader({file, page, zoom, highlights, choicesById, onPages, onSelect, onHighlight, t}) {
+export function PdfReader({file, page, zoom, highlights, choicesById, onPages, onReady, onSelect, onHighlight, t}) {
   const host = useRef(null), stage = useRef(null), layer = useRef(null);
   const reportPages = useRef(onPages);
   reportPages.current = onPages;
+  const ready = useRef(onReady);
+  ready.current = onReady;
   const [pdf, setPdf] = useState(null), [width, setWidth] = useState(0);
   const [status, setStatus] = useState("loading"), [render, setRender] = useState(0);
   useLayoutEffect(() => {
@@ -118,6 +120,7 @@ export function PdfReader({file, page, zoom, highlights, choicesById, onPages, o
       layer.current = text;
       setStatus(text.textContent.trim() ? "ready" : "image");
       setRender((n) => n+1);
+      ready.current?.();
     })().catch(() => {if (!cancelled) setStatus("error");});
     return () => {cancelled = true; canvasJob?.cancel(); textJob?.cancel();};
   }, [pdf, page, zoom, width]);

@@ -23,6 +23,6 @@ for (const match of js.matchAll(ocrAsset)) {
 }
 js=js.replace(/<\/script/gi,'<\\/script');
 const logo=await fs.readFile(path.join(root,'src/assets/logo.svg'));
-const html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AILearner</title><link rel="icon" href="data:image/svg+xml;base64,${logo.toString('base64')}"><style>${css}</style></head><body><div id="root"></div><script type="module" src="data:text/javascript;base64,${Buffer.from(js).toString('base64')}"></script></body></html>`;
+const html=`<!doctype html><html lang="zh-CN" data-offline-demo><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AILearner</title><link rel="icon" href="data:image/svg+xml;base64,${logo.toString('base64')}"><style>${css}</style></head><body><div id="root"></div><script type="module" src="data:text/javascript;base64,${Buffer.from(js).toString('base64')}"></script></body></html>`;
 await fs.writeFile(path.join(root,'preview.html'),html);
 console.log('Created standalone HTML with embedded scripts, styles, icons, and Geist fonts.');

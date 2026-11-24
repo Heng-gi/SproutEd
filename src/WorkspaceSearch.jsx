@@ -1,4 +1,5 @@
-import React, {useId, useState} from "react";
+import React, {useEffect, useId, useState} from "react";
+import {api} from "./workspaceClient";
 import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal, X} from "lucide-react";
 import {useLanguage} from "./language";
 
@@ -15,7 +16,7 @@ function Filter({label, active, children, ...props}) {
   </label>;
 }
 
-export function WorkspaceSearch({db, courseId, openCourse, openDocument, openChat, openKnowledge, restore}) {
+export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, openChat, openKnowledge, restore}) {
   const {t, display, aliases} = useLanguage();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState(courseId || "");
@@ -29,22 +30,52 @@ export function WorkspaceSearch({db, courseId, openCourse, openDocument, openCha
   const [through,setThrough] = useState("");
   const invalidRange = days === "custom" && from && through && from > through;
   const courses = db.courses.filter(item => !item.trash && (!item.archived || archived));
-  const browsing = Boolean(query.trim() || scope || type || days || archived);
-  const filtered = Boolean(scope || type || days || archived || sort !== "relevance");
+  const [knowledge,setKnowledge]=useState("");
+  const [remote,setRemote]=useState(null);
+  const browsing = Boolean(query.trim() || scope || type || days || archived || knowledge);
+  const filtered = Boolean(scope || type || days || archived || knowledge || sort !== "relevance");
   function clearFilters() {
     setScope(""); setType(""); setDays(""); setFrom(""); setThrough("");
-    setArchived(false); setSort("relevance");
+    setArchived(false); setSort("relevance"); setKnowledge("");
   }
   const term = normalize(query.trim());
   const match = value => normalize(value).includes(term);
   const open = {courses:openCourse, documents:openDocument, chats:openChat, knowledge:openKnowledge};
+  const search = new URLSearchParams();
+  if(term) {
+    search.set("q",query.trim());
+    for(const c of db.chats) if([c.title,display(c,"title"),aliases(c,"title")].some(match)) search.append("title",c.id);
+  }
+  if(scope) search.set("course",scope);
+  if(knowledge) search.set("knowledge",knowledge);
+  if(archived) search.set("archived","1");
+  if(days==="custom") {
+    if(from) search.set("from",new Date(from+"T00:00:00").getTime());
+    if(through) search.set("through",new Date(through+"T23:59:59.999").getTime());
+  } else if(days) search.set("from",Math.floor(Date.now()/60000)*60000-Number(days)*86400000);
+  const searchKey=search.toString(), searchChats=!!user && browsing && (!type || type==="chats") && !invalidRange;
+  useEffect(()=>{
+    if(!searchChats) return;
+    const abort=new AbortController();
+    const timer=setTimeout(()=>{
+      api("history?"+searchKey,{signal:abort.signal},user).then(data=>{
+        setRemote({key:searchKey,rows:new Map(data.results.map(row=>[row.id,row]))});
+      }).catch(e=>{if(!abort.signal.aborted) setRemote({key:searchKey,error:e.message});});
+    },100);
+    return ()=>{clearTimeout(timer);abort.abort();};
+  },[searchChats,searchKey,db.chats,user]);
+  const remoteReady=remote?.key===searchKey && !!remote.rows;
   const results = groups.filter(([key]) => !type || key === type).map(([key,label,Icon]) => {
     const items = [];
     for (const item of db[key]) {
       const course = courses.find(c => c.id === (key === "courses" ? item.id : item.course));
       if (!course || item.trash || (!archived && item.archived) || item.merged || (scope && (course.id !== scope || key === "courses"))) continue;
       const lastVisit = db.recent?.find(r => key === "chats" ? r.chat === item.id : key === "documents" && r.doc === item.id);
-      const time = Math.max(item.updatedAt || 0, lastVisit?.time || 0);
+      const remoteChat=key==="chats" && searchChats;
+      const hit=remoteChat && remoteReady ? remote.rows.get(item.id):null;
+      if(remoteChat && !hit) continue;
+      if(knowledge && (key!=="chats" || !db.knowledge.find(k=>k.id===knowledge)?.chats?.includes(item.id))) continue;
+      const time=hit?.time ?? (key==="chats" ? item.updatedAt || 0 : Math.max(item.updatedAt || 0,lastVisit?.time || 0));
       if (!browsing && !lastVisit) continue;
       if (invalidRange) continue;
       if (days === "custom") {
@@ -54,9 +85,9 @@ export function WorkspaceSearch({db, courseId, openCourse, openDocument, openCha
       } else if (days && time < Date.now() - Number(days)*86400000) continue;
       const field = key === "chats" ? "title" : "name";
       const title = display(item, field);
-      const index = term ? item.messages?.findIndex(m => match(m.text)) ?? -1 : -1;
-      const detail = index >= 0 ? item.messages[index].text : display(item,"description") || t(item.folder) || "";
-      if (term && ![title,item[field],aliases(item,field),detail,item.description].some(match)) continue;
+      const index = hit?.index ?? (term ? item.messages?.findIndex(m=>match(m.text)) ?? -1 : -1);
+      const detail = (index >= 0 && item.messages?.[index]?.text) || display(item,"description") || t(item.folder) || "";
+      if (!hit && term && ![title,item[field],aliases(item,field),detail,item.description].some(match)) continue;
       const pos = term ? normalize(detail).indexOf(term) : 0;
       const start = Math.max(0,pos-25);
       const rank = normalize(title) === term ? 3 : match(title) ? 2 : 1;
@@ -79,11 +110,11 @@ export function WorkspaceSearch({db, courseId, openCourse, openDocument, openCha
         placeholder={t("Search by keyword…")} value={query} onChange={e => setQuery(e.target.value)}/>
     </div>
     <div className="search-filter-bar">
-      <Filter label={t("Course")} active={Boolean(scope)} value={scope} onChange={e => setScope(e.target.value)}>
+      <Filter label={t("Course")} active={Boolean(scope)} value={scope} onChange={e => {setScope(e.target.value);setKnowledge("");}}>
         <option value="">{t("All courses")}</option>
         {courses.map(c => <option key={c.id} value={c.id}>{display(c,"name")}</option>)}
       </Filter>
-      <Filter label={t("Type")} active={Boolean(type)} value={type} onChange={e => setType(e.target.value)}>
+      <Filter label={t("Type")} active={Boolean(type)} value={type} onChange={e => {setType(e.target.value);if(e.target.value!=="chats") setKnowledge("");}}>
         <option value="">{t("All types")}</option>
         {groups.map(([key,label]) => <option key={key} value={key}>{t(label)}</option>)}
       </Filter>
@@ -102,6 +133,12 @@ export function WorkspaceSearch({db, courseId, openCourse, openDocument, openCha
         aria-label={t("Clear filters")} onClick={clearFilters}><X size={15} aria-hidden="true"/></button>}
     </div>
     <div className="search-advanced-panel" id={advancedId} hidden={!advancedOpen}>
+      <label>{t("Knowledge points")}
+        <select aria-label={t("Knowledge points")} value={knowledge} onChange={e=>{setKnowledge(e.target.value);if(e.target.value) setType("chats");}}>
+          <option value="">{t("All")}</option>
+          {db.knowledge.filter(k=>!k.merged && courses.some(c=>c.id===k.course) && (!scope || k.course===scope)).map(k=><option key={k.id} value={k.id}>{display(k,"name")}</option>)}
+        </select>
+      </label>
       <label>{t("Sort")}
         <select value={sort} onChange={e => setSort(e.target.value)}>
           <option value="relevance">{t("Relevance")}</option>
@@ -126,7 +163,8 @@ export function WorkspaceSearch({db, courseId, openCourse, openDocument, openCha
           </button>;
         })}
       </section>)}
-      {!results.length && <div className="search-empty" role="status">
+      {searchChats && !remoteReady && <p role="status">{remote?.key===searchKey && remote.error || t("Searching…")}</p>}
+      {!results.length && (!searchChats || remoteReady) && <div className="search-empty" role="status">
         <p>{t(invalidRange ? "Date range is reversed." : browsing ? "No matching results." : "Search to find your materials.")}</p>
       </div>}
     </div>

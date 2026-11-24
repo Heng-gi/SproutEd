@@ -15,5 +15,28 @@ export default defineConfig({
       clientFiles: ["./src/main.jsx"],
     },
   },
-  plugins: [react()],
+  plugins: [react(), {
+    name:"static-demo",apply:"build",
+    transformIndexHtml(html) {return html.replace("<html ","<html data-offline-demo ");},
+  }, {
+    name:"ailearner-api",
+    async configureServer(server) {
+      const {connectDatabase}=await import("./server/database.mjs");
+      const {createApi}=await import("./server/api.mjs");
+      let service;
+      server.middlewares.use(async (req,res,next)=>{
+        if(!req.url.startsWith("/api/")) return next();
+        try {
+          service ||= connectDatabase().then(async pool=>{
+            server.httpServer?.once("close",()=>pool.end());
+            return createApi(pool);
+          }).catch(e=>{service=null;throw e;});
+          return (await service)(req,res);
+        } catch {
+          res.writeHead(503,{"Content-Type":"application/json"});
+          res.end(JSON.stringify({error:"无法连接项目 MySQL，请检查数据库连接。"}));
+        }
+      });
+    },
+  }],
 });

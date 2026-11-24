@@ -2,14 +2,24 @@ import {normalizeBaseUrl, protocolPurposes} from "./modelSettings.js";
 
 const authHeaders = {bearer:"Authorization", "api-key":"api-key", "x-api-key":"x-api-key", "x-goog-api-key":"x-goog-api-key"};
 
+function requestHeaders(auth, secret) {
+  const headers = {"Content-Type":"application/json"};
+  if (auth === "none") return headers;
+  if (!Object.hasOwn(authHeaders, auth)) throw new Error("Choose an authentication method in connection settings.");
+  let token = (secret || "").trim();
+  if (auth === "bearer") token = token.replace(/^(?:Authorization:\s*)?Bearer(?:\s+|$)/i, "").trim();
+  if (!token) throw new Error("Enter the API key for this connection.");
+  if (/\s/.test(token)) throw new Error("Paste only the API key, without spaces or line breaks.");
+  headers[authHeaders[auth]] = auth === "bearer" ? "Bearer " + token : token;
+  return headers;
+}
+
 export function modelRequest(connection, model, secret, input) {
   if (!protocolPurposes[connection.protocol]?.includes(model.purpose)) {
     throw new Error("This API format does not support the selected model type.");
   }
-  if (connection.auth !== "none" && !secret) throw new Error("Enter the API key for this connection.");
   let base = normalizeBaseUrl(connection.baseUrl);
-  const headers = {"Content-Type":"application/json"};
-  if (authHeaders[connection.auth]) headers[authHeaders[connection.auth]] = connection.auth === "bearer" ? "Bearer " + secret : secret;
+  const headers = requestHeaders(connection.auth, secret);
 
   const chat = model.purpose === "chat";
   const modelName = model.modelName;
@@ -70,21 +80,23 @@ function unpack(protocol, purpose, data) {
       protocol === "gemini" ? data?.embedding?.values : data?.data?.[0]?.embedding;
     if (Array.isArray(vector) && vector.length && vector.every(Number.isFinite)) return vector;
   }
-  if (purpose === "rerank" && Array.isArray(data?.results) && data.results.length) return data.results;
+  if (purpose === "rerank" && Array.isArray(data?.results) && data.results.length &&
+      data.results.every(row => Number.isInteger(row?.index) && row.index >= 0 && Number.isFinite(row.relevance_score ?? row.score))) {
+    return data.results;
+  }
   throw new Error("The API returned an unexpected or empty result.");
 }
 
-export async function invokeModel(connection, model, secret, input, {signal, fetcher = fetch} = {}) {
-  const request = modelRequest(connection, model, secret, input);
+async function fetchModelJSON(url, options, connection, {signal, fetcher = fetch} = {}) {
   const timeout = AbortSignal.timeout(60000);
   let response;
   try {
-    response = await fetcher(request.url, {
-      method:"POST", headers:request.headers, body:JSON.stringify(request.body),
+    response = await fetcher(url, {
+      ...options,
       credentials:"omit", redirect:"error", signal:signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
-    if (!response.ok) throw new ModelHTTPError(response.status);
-    return unpack(connection.protocol, model.purpose, await response.json());
+    if (!response.ok) throw new ModelHTTPError(response.status, connection);
+    return await response.json();
   } catch (error) {
     if (signal?.aborted) throw error;
     if (timeout.aborted) throw new Error("The model request timed out.");
@@ -95,11 +107,49 @@ export async function invokeModel(connection, model, secret, input, {signal, fet
   }
 }
 
+export async function invokeModel(connection, model, secret, input, options) {
+  const {url, headers, body} = modelRequest(connection, model, secret, input);
+  const data = await fetchModelJSON(url, {method:"POST", headers, body:JSON.stringify(body)}, connection, options);
+  return unpack(connection.protocol, model.purpose, data);
+}
+
+function catalogPurpose(text) {
+  if (/rerank/i.test(text)) return "rerank";
+  if (/embed|feature-extraction|bge[-/](?:m3|large|base|small)|e5[-/]/i.test(text)) return "embedding";
+  if (/chat|instruct|\bllm\b/i.test(text)) return "chat";
+  return null;
+}
+
+export async function listServiceModels(connection, secret, options) {
+  const url = normalizeBaseUrl(connection.baseUrl) + "/models";
+  let data;
+  try {
+    data = await fetchModelJSON(url, {method:"GET", headers:requestHeaders(connection.auth, secret)}, connection, options);
+  } catch (err) {
+    if (err.status === 404 || err.status === 405)
+      throw new Error("Check the service address, or enter the model IDs below.");
+    throw err;
+  }
+  const models = new Map();
+  for (const item of Array.isArray(data?.data) ? data.data : []) {
+    if (typeof item?.id !== "string" || !item.id.trim() || models.has(item.id)) continue;
+    // A gateway may publish its task; many compatible lists contain only an ID.
+    const purpose = catalogPurpose([item.sub_type, item.task, item.type, item.pipeline_tag].join(" ")) || catalogPurpose(item.id);
+    models.set(item.id, {modelName:item.id, purpose});
+  }
+  if (!models.size) throw new Error("This service did not return a model list. Enter the model IDs below.");
+  return [...models.values()];
+}
+
 export class ModelHTTPError extends Error {
-  constructor(status) {
+  constructor(status, connection) {
     super("The API rejected the request (HTTP {status}).");
     this.status = status;
-    if (status === 401 || status === 403) this.message = "The API denied access (HTTP {status}). Check the key and permissions.";
+    this.values = {status, host:new URL(connection.baseUrl).host};
+    if (status === 401) this.message = connection.auth === "none"
+      ? "{host} requires an API key (401). Edit this connection and enable authentication."
+      : "{host} rejected the API key (401). Use a key issued by this service and check the authentication method.";
+    if (status === 403) this.message = "{host} denied access (403). Check your key’s permissions for this service.";
     if (status === 404) this.message = "The API or model was not found (HTTP {status}). Check the base URL and model ID.";
   }
 }

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {emptyAI, providerPresets, removeModels, validateRetrieval} from "../src/modelSettings.js";
-import {invokeModel, modelRequest} from "../src/modelApi.js";
+import {applyModelSetup, emptyAI, modelSources, providerPresets, removeModels, selectedModel, validateRetrieval} from "../src/modelSettings.js";
+import {invokeModel, listServiceModels, modelRequest} from "../src/modelApi.js";
+import {readingSize} from "../src/theme.js";
 
 const chat = {id:"chat",modelName:"example",purpose:"chat"};
 const embedding = {id:"embed",modelName:"example-embed",purpose:"embedding"};
@@ -47,4 +48,69 @@ test("RAG enables only with an embedding model and clears removed dependencies",
   assert.equal(next.retrieval.enabled,false);
   assert.equal(next.retrieval.embeddingModelId,null);
   assert.equal(next.chatModelId,chat.id);
+});
+
+test("quick setup reuses official connections, keeps custom gateways separate and accepts a copied Bearer header", () => {
+  const ds = {...providerPresets.deepseek, id:"official", name:"My DeepSeek", baseUrl:"https://api.deepseek.com/v1"};
+  const gateway = {...ds, id:"gateway", baseUrl:"https://example.test/v1"};
+  const saved = {...chat, id:"old-flash", connectionId:ds.id, modelName:"deepseek-flash", label:"My Flash"};
+  const sources = modelSources({...emptyAI, connections:[ds, gateway], models:[saved]});
+  assert.deepEqual(sources.find(s => s.key === ds.id).choices.chat.map(m => m.modelName), ["deepseek-flash","deepseek-v4-pro"]);
+  assert.deepEqual(Object.keys(sources.find(s => s.key === ds.id).choices), ["chat"]);
+  assert.deepEqual(sources.find(s => s.key === gateway.id).choices, {chat:[],embedding:[],rerank:[]});
+  assert.equal(sources.filter(s => s.provider === "deepseek").length, 1);
+  assert.equal(modelRequest(ds, saved, " Authorization: Bearer test-key ", message).headers.Authorization, "Bearer test-key");
+  assert.throws(() => modelRequest(ds, saved, "Bearer ", message), /API key/);
+  assert.throws(() => modelRequest(ds, saved, "a\nb", message), /without spaces/);
+});
+
+test("custom setup uses the selected endpoint and distinguishes rejected credentials from anonymous requests", async () => {
+  const connection = {...providerPresets.custom, baseUrl:"https://gateway.example.test/v1"};
+  const listed = await listServiceModels(connection, "test-key", {fetcher:async (url, options) => {
+    assert.equal(url, connection.baseUrl + "/models");
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers.Authorization, "Bearer test-key");
+    assert.equal(options.redirect, "error");
+    return Response.json({data:[{id:"first",sub_type:"embedding"},{id:"local-rerank"}, {id:"first"}, {id:"local-chat"}, {id:"untyped"}]});
+  }});
+  assert.deepEqual(listed.map(m => [m.modelName,m.purpose]), [["first","embedding"],["local-rerank","rerank"],["local-chat","chat"],["untyped",null]]);
+  await assert.rejects(listServiceModels(connection, "test-key", {fetcher:async () => new Response(null,{status:405})}), /enter the model IDs/);
+  const reject = async () => new Response("private upstream text", {status:401});
+  for (const auth of ["none","bearer"]) {
+    await assert.rejects(invokeModel({...connection,auth}, chat, "test-key", message, {fetcher:reject}), err => {
+      assert.equal(err.status, 401);
+      assert.equal(err.values.host, "gateway.example.test");
+      assert.match(err.message, auth === "none" ? /requires an API key/ : /rejected the API key/);
+      assert.ok(!JSON.stringify(err).includes("test-key") && !err.message.includes("private upstream text"));
+      return true;
+    });
+  }
+});
+
+test("existing text size settings map to the three reading sizes", () => {
+  assert.deepEqual([15,16,17,18,20,undefined].map(readingSize), [15,15,17,17,20,17]);
+});
+
+test("one service supplies three typed defaults and keeps earlier selections when only chat changes", () => {
+  const service = modelSources(emptyAI).find(s => s.provider === "siliconflow");
+  const connection = {...service.connection, id:"shared"};
+  const models = {};
+  for (const [purpose, choices] of Object.entries(service.choices)) {
+    assert.ok(choices.length > 0);
+    models[purpose] = {...choices[0], purpose, id:purpose, connectionId:connection.id};
+    const input = purpose === "chat" ? message : purpose === "embedding" ? "test" : {query:"test", documents:["a","b"]};
+    const req = modelRequest(connection, models[purpose], "one-test-key", input);
+    assert.equal(req.headers.Authorization, "Bearer one-test-key");
+    assert.equal(req.url, connection.baseUrl + {chat:"/chat/completions", embedding:"/embeddings", rerank:"/rerank"}[purpose]);
+  }
+  const first = applyModelSetup(emptyAI, connection, models);
+  const second = applyModelSetup(first, {...providerPresets.deepseek, id:"chat-only"}, {chat:{...chat, id:"ds",connectionId:"chat-only"}});
+  assert.equal(selectedModel(second,"embedding").id, "embedding");
+  assert.equal(selectedModel(second,"rerank").id, "rerank");
+  assert.equal(selectedModel(second,"chat").id, "ds");
+  const disabled = applyModelSetup({...second, retrieval:{...second.retrieval,enabled:true}}, connection, {embedding:null});
+  assert.equal(disabled.retrieval.enabled, false);
+  assert.equal(selectedModel(disabled,"embedding"), undefined);
+  assert.equal(applyModelSetup(first,connection,models).models.length, 3);
+  assert.ok(!JSON.stringify(first).includes("one-test-key"));
 });

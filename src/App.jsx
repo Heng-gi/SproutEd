@@ -1,6 +1,7 @@
 import {markItems, restoreItems} from "./itemRecovery";
 import React, { useState, useEffect, useRef, useMemo, useId } from "react";
 import {
+  CircleUserRound,
   Archive,
   ArrowLeft,
   ArrowRight,
@@ -35,6 +36,7 @@ import {
   List,
   ListTree,
   LockKeyhole,
+  LogOut,
   Maximize2,
   MessageCircle,
   MessagesSquare,
@@ -95,6 +97,7 @@ const Icons = {
   List,
   ListTree,
   LockKeyhole,
+  LogOut,
   Maximize2,
   MessageCircle,
   MessagesSquare,
@@ -124,16 +127,19 @@ import JSZip from "jszip";
 import "@fontsource/geist/latin-400.css";
 import "@fontsource/geist/latin-500.css";
 import "@fontsource/geist/latin-600.css";
-import { seed, uid, questions as examples } from "./data";
+import { seed, uid } from "./data";
+import { importLegacyPractice } from "./legacyPractice.js";
 import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
 import { HighlightDetails } from "./HighlightDetails";
 import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./LearningTools";
 import { WorkspaceSearch } from "./WorkspaceSearch";
+import { AccountForm, DeleteAccountForm } from "./AccountForm";
 import { WorkspaceSettings } from "./WorkspaceSettings";
+import { PageHeading } from "./PageHeading";
 import {emptyAI} from "./modelSettings";
 import {invokeModel} from "./modelApi";
-import { SidebarResizeHandle, readSidebarWidth } from "./SidebarResizeHandle";
+import { SidebarResizeHandle, SidebarSections, readSidebarWidth, useSidebarExpansion } from "./SidebarResizeHandle";
 import { NotePreview } from "./NotePreview";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PdfReader } from "./PdfReader";
@@ -143,8 +149,10 @@ import {
   loadDocumentFile, matchingKnowledge, parseKnowledge, saveDocumentFile,
 } from "./studyContext";
 import { useLanguage } from "./language";
+import {downloadOriginal, foldedHistoryKey, uploadOriginal} from "./workspaceClient";
 import brandLogo from "./assets/logo.svg?inline";
-import {defaultThemeColor} from "./theme";
+import {defaultThemeColor, normalTextSize, readingSize} from "./theme";
+const modelSettingsRoute = "settings/ai";
 function I({ name = "Circle", size = 20 }) {
   const C = Icons[name] || Icons.Circle;
   return <C size={size} strokeWidth={1.7} aria-hidden="true" />;
@@ -190,7 +198,7 @@ function Dialog({ title, children, close, variant }) {
     const last = document.activeElement;
     const dialog = r.current;
     dialog.showModal();
-    dialog.querySelector('input[type="search"]')?.focus();
+    dialog.querySelector('input[type="search"], [data-initial-focus]')?.focus();
     return () => { dialog.close(); last?.focus(); };
   }, []);
   return (
@@ -215,6 +223,7 @@ function Dialog({ title, children, close, variant }) {
 function stored() {
   try {
     const state = JSON.parse(localStorage.getItem("learning-v1")) || structuredClone(seed);
+    if (!Array.isArray(state.exercises)) importLegacyPractice(state);
     // Old prototypes saved empty conversations as soon as a pane opened.
     const empty = new Map(state.chats.filter(c => !c.messages.length).map(c => [c.id, c.parent]));
     if (empty.size) {
@@ -235,21 +244,33 @@ function stored() {
     return structuredClone(seed);
   }
 }
-export function App() {
+export function App({initialWorkspace,client,username,onChangeUsername,onChangePassword,onDeleteAccount,onLogout} = {}) {
   const { t: tr, display, aliases, language, toggleLanguage } = useLanguage();
-  const [db, setDb] = useState(stored),
+  const [db, setDb] = useState(() => initialWorkspace || stored()),
     [route, setRoute] = useState(location.hash.slice(1) || "home"),
-    [course, setCourse] = useState(() => db.recent?.[0]?.course || "parallel");
+    [course, setCourse] = useState(() => db.recent?.find(r => db.courses.some(c => c.id === r.course && !c.trash && !c.archived))?.course ||
+      db.courses.find(c => !c.trash && !c.archived)?.id || db.courses[0]?.id);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
-  const [expanded, setExpanded] = useState(() => window.innerWidth >= 1100),
-    [modal, M] = useState(null),
+  const historyKey = foldedHistoryKey(client?.user ?? "demo");
+  const [foldedHistory, setFoldedHistory] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(historyKey));
+      return new Set(Array.isArray(saved) ? saved : []);
+    } catch { return new Set(); }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(historyKey, JSON.stringify([...foldedHistory])); } catch {}
+  }, [foldedHistory, historyKey]);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [expanded, setExpanded] = useSidebarExpansion();
+  const [modal, M] = useState(null),
     [toast, T] = useState(""),
     [query, Q] = useState(""),
     [filter, F] = useState("All"),
     [folder, SFolder] = useState("All folders"),
     [grid, G] = useState(false);
-  const [docId, D] = useState(() => db.recent?.length ? db.recent[0].doc : "mpi"),
-    [chatId, rawC] = useState(() => db.recent?.length ? db.recent[0].chat : "chat-mpi"),
+  const [docId, D] = useState(() => db.recent?.find(r => r.course === course)?.doc || null),
+    [chatId, rawC] = useState(() => db.recent?.find(r => r.course === course)?.chat || null),
     [draft, SD] = useState(() => db.drafts?.[chatId]?.text || ""),
     [refs, SR] = useState(() => db.drafts?.[chatId]?.refs || []),
     [attachments, setAttachments] = useState(() => db.drafts?.[chatId]?.attachments || []),
@@ -268,6 +289,9 @@ export function App() {
     [version, V] = useState(0),
     [uploadedFiles, setUploadedFiles] = useState({});
   const [apiKeys, setApiKeys] = useState({});
+  const [settingsSection, setSettingsSection] = useState("Appearance");
+  const [setupOrigin, setSetupOrigin] = useState(null);
+  const [blockedComposer, setBlockedComposer] = useState(null);
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState("");
   const quickRequest = useRef(null);
@@ -275,6 +299,8 @@ export function App() {
   activeChat.current = chatId;
   const modelConfig = db.ai || emptyAI;
   const liveModel = modelConfig.models.find(item => item.id === modelConfig.chatModelId && item.purpose === "chat");
+  const chatConnection = modelConfig.connections.find(item => item.id === liveModel?.connectionId);
+  const modelReady = Boolean(liveModel && chatConnection && (chatConnection.auth === "none" || apiKeys[chatConnection.id]));
   const [sourceView, setSourceView] = useState(null);
   const [leftChatId, setLeftChatId] = useState(null);
   const [indexing, setIndexing] = useState({});
@@ -285,12 +311,14 @@ export function App() {
   const [treeSelectionVersion, setTreeSelectionVersion] = useState(0);
   const [motion, setMotion] = useState("");
   const busy = Boolean(running[chatId]);
-  const questions = [...(course === "parallel" ? examples : []), ...(db.exercises || []).filter(q => q.course === course)];
+  const questions = (db.exercises || []).filter(q => q.course === course);
   const scrollPositions = useRef({});
+  const pdfReady = useRef(null);
   const chatPane = useRef(null);
   const followReply = useRef(null);
   const [jump, setJump] = useState(null);
   function C(id) {
+    setBlockedComposer(null);
     activeChat.current = id;
     setLeftChatId(null);
     setTreeSelectionVersion(version => version + 1);
@@ -325,6 +353,7 @@ export function App() {
       (x) => x.course === c.id && !x.trash && !x.archived,
     ),
     ks = db.knowledge.filter((x) => x.course === c.id && !x.merged);
+  const courseFolders = db.folderNames?.[c.id] ?? db.folders ?? [];
   const activeCourses = db.courses.filter(item => !item.trash && !item.archived);
   const activeCourseIds = new Set(activeCourses.map(item => item.id));
   const libraryDocuments = db.documents.filter(item => activeCourseIds.has(item.course) && !item.trash && !item.archived);
@@ -339,6 +368,7 @@ export function App() {
     h.doc === doc?.id && h.page === doc?.page && !h.chat), [db.highlights, doc?.id, doc?.page]);
   const highlightChoices = useMemo(() => highlightChoicesById(db.highlights, db.chats), [db.highlights, db.chats]);
   const themeColor = /^#[\da-f]{6}$/i.test(db.settings.accent) ? db.settings.accent : defaultThemeColor;
+  const textScale = readingSize(db.settings.fontSize) / normalTextSize;
   const nav = [
     ["overview", "LayoutDashboard", "Overview"],
     ["documents", "Files", "Documents"],
@@ -359,7 +389,9 @@ export function App() {
     timer.current = setTimeout(() => T(""), 4000);
   }
   function go(r) {
-    if (r !== "workspace" && pendingChat) C(pendingChat.parent || null);
+    setBlockedComposer(null);
+    if (r !== "workspace" && r !== modelSettingsRoute && pendingChat) C(pendingChat.parent || null);
+    if (r !== modelSettingsRoute) setSetupOrigin(null);
     if (window.innerWidth <= 760) setExpanded(false);
     location.hash = r;
     setRoute(r);
@@ -374,7 +406,7 @@ export function App() {
     return () => removeEventListener("hashchange", f);
   }, []);
   useEffect(() => {
-    if (route !== "workspace" && pendingChat) {
+    if (route !== "workspace" && route !== modelSettingsRoute && pendingChat) {
       rawC(pendingChat.parent || null);
       setPendingChat(null);
       SD("");
@@ -384,6 +416,7 @@ export function App() {
     }
   }, [route, pendingChat]);
   useEffect(() => {
+    if(client) { client.enqueue(db); return; }
     try {
       localStorage.setItem("learning-v1", JSON.stringify(db));
     } catch {
@@ -393,7 +426,7 @@ export function App() {
   useEffect(() => {
     if (route !== "workspace" || !doc || doc.demo || doc.type !== "PDF" || uploadedFiles[doc.id]) return;
     let canceled = false;
-    loadDocumentFile(doc.id).then(file => {
+    (client ? downloadOriginal(doc,client.user) : loadDocumentFile(doc.id)).then(file => {
       if (canceled || !file) return;
       setUploadedFiles(files => ({...files, [doc.id]:file}));
       if (!doc.text && !doc.textUnavailable) indexDocument(doc, file);
@@ -421,16 +454,16 @@ export function App() {
             ? "dark"
             : "light"
           : db.settings.theme;
-      document.documentElement.style.setProperty(
-        "--body-size",
-        db.settings.fontSize + "px",
-      );
+      document.documentElement.style.setProperty("--workspace-text-scale", String(textScale));
       document.documentElement.style.setProperty("--accent", themeColor);
     };
     f();
     m.addEventListener("change", f);
-    return () => m.removeEventListener("change", f);
-  }, [db.settings.theme, db.settings.fontSize, themeColor]);
+    return () => {
+      m.removeEventListener("change", f);
+      document.documentElement.style.removeProperty("--workspace-text-scale");
+    };
+  }, [db.settings.theme, textScale, themeColor]);
   useEffect(() => {
     const f = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -449,17 +482,29 @@ export function App() {
       else delete s.drafts[chatId];
     });
   }, [draft, refs, attachments, chatId]);
-  useEffect(() => {
-    if (route !== "workspace" || pendingChat || (!docId && !chatId)) return;
+  function recordOpen(kind,id) {
+    const at=Date.now();
     update(s => {
-      s.recent = [{doc: docId, chat: chatId, course, time: Date.now()},
-        ...(s.recent || []).filter(entry => entry.course !== course || (docId ? entry.doc !== docId : entry.chat !== chatId))].slice(0, 50);
+      const record=(kind==="document" ? s.documents:s.chats).find(x=>x.id===id);
+      if(!record || record.trash || record.archived) return;
+      s.lastOpened ||= {};
+      s.lastOpened[kind]={id,at};
+      if(kind==="document") {
+        record.openedAt=at;
+        record.lastReadAt=at;
+        record.position={...record.position,page:record.page || 1,visited:true};
+      } else record.lastOpenedAt=at;
+      const entry={doc:kind==="document" ? id:record.doc,chat:kind==="conversation" ? id:null,course:record.course,time:at};
+      s.recent=[entry,...(s.recent || []).filter(r=>kind==="conversation" ? r.chat!==id:r.chat || r.doc!==id)].slice(0,50);
     });
-  }, [route, docId, chatId, pendingChat, course]);
+  }
   React.useLayoutEffect(() => {
     if (route !== "workspace") return;
     const panes = document.querySelectorAll("[data-scroll-key]");
-    for (const pane of panes) pane.scrollTop = scrollPositions.current[pane.dataset.scrollKey] || 0;
+    for (const pane of panes) {
+      const remembered=doc?.position?.page===doc?.page && pane.classList.contains("reader-scroll") && !parent ? doc?.position?.scrollTop:0;
+      pane.scrollTop=scrollPositions.current[pane.dataset.scrollKey] ?? remembered ?? 0;
+    }
     const target = jump && document.getElementById(jump);
     if (target) {
       target.scrollIntoView({block:"center"});
@@ -479,7 +524,14 @@ export function App() {
         e.currentTarget.scrollHeight - e.currentTarget.clientHeight - e.currentTarget.scrollTop > 80) {
       followReply.current = null;
     }
-    scrollPositions.current[e.currentTarget.dataset.scrollKey] = e.currentTarget.scrollTop;
+    const pane=e.currentTarget, top=Math.round(pane.scrollTop);
+    if(doc?.type==="PDF" && !doc.demo && !parent && pane.classList.contains("reader-scroll") && pdfReady.current!==pane.dataset.scrollKey) return;
+    scrollPositions.current[pane.dataset.scrollKey]=top;
+    if (doc && !parent && pane.classList.contains("reader-scroll") && pane.scrollHeight>pane.clientHeight && top!==(doc.position?.scrollTop ?? 0)) {
+      update(s=>{const d=s.documents.find(x=>x.id===doc.id); if(d?.page===doc.page) {
+        d.lastReadAt=Date.now(); d.position={page:d.page,scrollTop:top,visited:true};
+      }});
+    }
   }
   function switchCourse(id, {keepPage = false} = {}) {
     PS(null);
@@ -490,6 +542,11 @@ export function App() {
     go(keepPage && ["documents", "conversations", "knowledge", "practice"].includes(route) ? route : "overview");
     mainRef.current?.scrollTo(0, 0);
   }
+  function setReadingPage(d,n) {
+    if(!d || !Number.isFinite(n)) return;
+    const next=Math.max(1,Math.min(n,d.pages || n));
+    if(d.page!==next) {d.page=next; d.lastReadAt=Date.now(); d.position={page:next,scrollTop:0,visited:true}; delete d.lastChunkId;}
+  }
   function openDoc(id, page, {resume = true} = {}) {
     M(null);
     const d = db.documents.find((x) => x.id === id && !x.trash);
@@ -497,14 +554,15 @@ export function App() {
       notify("Source unavailable. Restore it from Trash.");
       return;
     }
+    recordOpen("document",id);
     D(id);
     setCourse(d.course);
     const available = db.chats.filter(x => x.doc === id && !x.trash && !x.archived);
-    const recent = db.recent?.find(entry => entry.doc === id);
-    const thread = resume ? available.find(x => x.id === recent?.chat) || available.find(x => !x.parent) : null;
+    const recent = db.recent?.find(entry => entry.doc === id && entry.chat);
+    const thread = resume ? available.find(x => x.id === recent?.chat) : null;
     C(thread?.id || null);
     if (thread?.parent) setSourceView({doc:id});
-    if (page) update((s) => (s.documents.find((x) => x.id === id).page = page));
+    if (page) update((s) => setReadingPage(s.documents.find(x=>x.id===id),page));
     SFocus("split");
     SM("document");
     go("workspace");
@@ -512,14 +570,16 @@ export function App() {
   function source(id, page) {
     const d = db.documents.find((x) => x.id === id && !x.trash && !x.archived);
     if (!d) return notify("Source unavailable");
+    recordOpen("document",id);
     setSourceView({doc: id});
-    update((s) => (s.documents.find((x) => x.id === id).page = page));
+    update((s) => setReadingPage(s.documents.find(x=>x.id===id),page));
     SFocus("split");
     SM("document");
     notify(tr("Opened {name}, page {page}", {name: d.name, page}));
   }
   function openChat(id, t = db.chats.find((x) => x.id === id)) {
     if (!t || t.trash) return;
+    recordOpen("conversation",id);
     M(null);
     C(id);
     setCourse(t.course);
@@ -541,10 +601,11 @@ export function App() {
     if (passage.doc) {
 
       if (!passage.chat) {
+        recordOpen("document",passage.doc);
         setSourceView({doc: passage.doc});
         update((s) => {
           const record = s.documents.find((d) => d.id === passage.doc);
-          if (record) record.page = passage.page || 1;
+          setReadingPage(record,passage.page || 1);
         });
       }
     }
@@ -607,7 +668,7 @@ export function App() {
       const next = {
         id: uid(), course: c.id, doc: sel.doc,
         parent: action === "branch" ? sel.chat : null,
-        title: tr("New conversation"), messages: [],
+        title: tr("New conversation"), originHighlightId:id, messages: [],
       };
       D(next.doc);
       C(next.id);
@@ -626,9 +687,8 @@ export function App() {
     window.getSelection()?.removeAllRanges();
   }
   function requestChatModel(input, signal) {
-    const connection = modelConfig.connections.find(item => item.id === liveModel?.connectionId);
-    if (!connection) throw new Error("The chat model connection is missing.");
-    return invokeModel(connection, liveModel, apiKeys[connection.id], input, {signal});
+    if (!chatConnection) throw new Error("The chat model connection is missing.");
+    return invokeModel(chatConnection, liveModel, apiKeys[chatConnection.id], input, {signal});
   }
   function askModel(turns, signal) {
     const seen = new Set();
@@ -658,7 +718,7 @@ export function App() {
     catch { throw new Error("Could not generate knowledge points. Try again."); }
   }
   async function generateDocumentKnowledge(record, text = documentContext(record)) {
-    if (!text || !liveModel || knowledgeJobs.current.has(record.id)) return;
+    if (!text || !modelReady || knowledgeJobs.current.has(record.id)) return;
     knowledgeJobs.current.add(record.id);
     setGenerating(previous => ({...previous, [record.id]:true}));
     try {
@@ -670,7 +730,7 @@ export function App() {
         target.knowledgeGenerated = true;
       });
     } catch (error) {
-      notify(tr(error.message, {status:error.status}));
+      notify(tr(error.message, error.values));
     } finally {
       knowledgeJobs.current.delete(record.id);
       setGenerating(previous => ({...previous, [record.id]:false}));
@@ -711,9 +771,13 @@ export function App() {
       ? libraryDocuments.find(item => item.id === entry) || {id:entry, name:tr("Source unavailable")}
       : entry);
   }
-  function canSend() {
+  function canSubmitDraft() {
     return !busy && Boolean(draft.trim() || refs.length || attachments.length) &&
-      attachmentRecords().every(item => documentContext(item));
+      (!modelReady || attachmentRecords().every(item => documentContext(item)));
+  }
+  function requestConnection(composer) {
+    setBlockedComposer(composer);
+    document.getElementById("connect-" + composer)?.focus();
   }
   function associateConversation(owner, text) {
     const concepts = db.knowledge.filter(item => item.course === owner.course && !item.merged);
@@ -721,7 +785,7 @@ export function App() {
       .map(item => ({id:item.id, name:item.name, automatic:true}));
     const target = {kind:"chats", id:owner.id};
     if (matched.length) update(state => linkKnowledge(state, target, matched, item => display(item, "name")));
-    if (liveModel) {
+    if (modelReady) {
       suggestKnowledge(text, concepts).then(ideas => {
         update(state => linkKnowledge(state, target, ideas.slice(0, 3).map(item => ({...item, automatic:true})), item => display(item, "name")));
       }).catch(() => {});
@@ -729,7 +793,8 @@ export function App() {
   }
 
   async function send() {
-    if (!canSend()) return;
+    if (!canSubmitDraft()) return;
+    if (!modelReady) return requestConnection("conversation");
     const text = draft.trim() || tr(refs.length ? "Explain the selected passages." : "Explain the main ideas in the attached documents.");
     const id = chat?.id || uid();
     const candidate = pendingChat?.id === id ? pendingChat : {
@@ -744,21 +809,11 @@ export function App() {
       setPendingChat(candidate);
     }
     const documents = attachmentRecords().map(item => messageAttachment(item, c.id));
-    const question = {role:"user", text, refs, ...(documents.length && {documents})};
+    const question = {id:uid(),createdAt:Date.now(),role:"user", text, refs, ...(documents.length && {documents})};
     followReply.current = id;
     setRunning(previous => ({...previous, [id]:question}));
     try {
-      let reply;
-      let sources = [];
-      if (liveModel) {
-        reply = await askModel([...(chat?.messages || []), question]);
-      } else {
-        await new Promise(resolve => setTimeout(resolve, 600));
-        reply = docId === "mpi"
-          ? "Let’s connect the idea to a concrete example.\n\nMPI_Alltoall sends a uniform number of elements to every destination. MPI_Alltoallv allows a different number for each destination.\n\nCounts describe the size of each block; displacements describe where the block begins. Try tracing four processes to see how the data moves.\n\nThis is a prepared prototype response, not a live AI answer."
-          : tr("Your question is saved with its references. Live tutoring is not connected in this prototype.");
-        if (docId === "mpi") sources = [{doc:docId,page:db.documents.find(item => item.id === docId)?.page || 1}];
-      }
+      const reply = await askModel([...(chat?.messages || []), question]);
 
       update(state => {
         let conversation = state.chats.find(item => item.id === id);
@@ -766,23 +821,28 @@ export function App() {
         if (!conversation) {
           if (!newConversation || state.courses.find(item => item.id === candidate.course)?.trash ||
               candidate.parent && state.chats.find(item => item.id === candidate.parent)?.trash) return;
-          conversation = {...candidate, title:text.slice(0,48), messages:[]};
+          conversation = {...candidate, createdAt:question.createdAt,title:text.slice(0,48), messages:[]};
           state.chats.push(conversation);
+          if(candidate.knowledgeId) {
+            const k=state.knowledge.find(p=>p.id===candidate.knowledgeId && p.course===candidate.course);
+            if(k) {k.chats ||= [];if(!k.chats.includes(id)) k.chats.push(id);}
+          }
         }
         for (const ref of refs) {
           let highlight = state.highlights.find(item => item.id === ref.id || sameAnchor(item, ref));
           if (!highlight) {
-            highlight = {...ref, chats:[], manual:false};
+            highlight = {...ref, createdAt:question.createdAt,chats:[], manual:false};
             state.highlights.push(highlight);
           }
           highlight.chats ||= [];
           if (!highlight.chats.includes(id)) highlight.chats.push(id);
         }
         conversation.updatedAt = Date.now();
-        conversation.messages.push(question, {role:"assistant", text:reply, sources, ...(liveModel && {modelId:liveModel.id})});
+        conversation.messages.push(question, {id:uid(),createdAt:conversation.updatedAt,role:"assistant", text:reply, modelId:liveModel.id});
         if (state.drafts) delete state.drafts[id];
       });
-      associateConversation({id, course:c.id}, [text, ...refs.map(ref => ref.text), liveModel ? reply : ""].join("\n\n"));
+      if(activeChat.current===id) recordOpen("conversation",id);
+      associateConversation({id, course:c.id}, [text, ...refs.map(ref => ref.text), reply].join("\n\n"));
       setPendingChat(current => current?.id === id ? null : current);
       if (activeChat.current === id) {
         SD("");
@@ -790,7 +850,7 @@ export function App() {
         setAttachments([]);
       }
     } catch (error) {
-      notify(tr(error.message, {status:error.status}));
+      notify(tr(error.message, error.values));
     } finally {
       setRunning(previous => {
         const next = {...previous};
@@ -802,20 +862,19 @@ export function App() {
 
   async function sendQuick() {
     if (!quickDraft.trim() || quickRequest.current) return;
-    const question = {role:"user", text:quickDraft.trim()};
+    if (!modelReady) return requestConnection("quick");
+    const question = {id:uid(),createdAt:Date.now(),role:"user", text:quickDraft.trim()};
     const controller = new AbortController();
     quickRequest.current = controller;
     setQuickBusy(true);
     setQuickError("");
     try {
-      const answer = liveModel
-        ? await askModel([...quick,question], controller.signal)
-        : tr("Start with one concrete example, then test the idea against your course materials. This is a prepared prototype response.");
+      const answer = await askModel([...quick,question], controller.signal);
       if (controller.signal.aborted) return;
-      SQuick(previous => [...previous,question,{role:"assistant",text:answer,...(liveModel && {modelId:liveModel.id})}]);
+      SQuick(previous => [...previous,question,{id:uid(),createdAt:Date.now(),role:"assistant",text:answer,modelId:liveModel.id}]);
       SQD("");
     } catch (error) {
-      if (!controller.signal.aborted) setQuickError(tr(error.message, {status:error.status}));
+      if (!controller.signal.aborted) setQuickError(tr(error.message, error.values));
     } finally {
       if (quickRequest.current === controller) {
         quickRequest.current = null;
@@ -825,6 +884,7 @@ export function App() {
   }
 
   function endQuick() {
+    setBlockedComposer(null);
     quickRequest.current?.abort();
     quickRequest.current = null;
     setQuickBusy(false);
@@ -833,18 +893,12 @@ export function App() {
     SQD("");
   }
   function page(n) {
-    update(
-      (s) =>
-        (s.documents.find((x) => x.id === doc.id).page = Math.min(
-          doc.pages,
-          Math.max(1, n),
-        )),
-    );
+    update(s=>setReadingPage(s.documents.find(x=>x.id===doc.id),n));
   }
-  function upload(files) {
-    const selected = [...files].filter(f => /\.(pdf|ppt|pptx|docx|txt|md)$/i.test(f.name));
+  async function upload(files) {
+    let selected = [...files].filter(f => /\.(pdf|ppt|pptx|docx|txt|md)$/i.test(f.name));
     if (!selected.length) return notify("Choose a supported document file.");
-    const records = selected.map(f => ({
+    let records = selected.map(f => ({
       id: uid(),
       course: c.id,
       name: f.name,
@@ -858,12 +912,21 @@ export function App() {
       opened: "Today",
       demo: false,
     }));
+    let failures=[];
+    if(client) {
+      const results=await Promise.allSettled(records.map((r,i)=>uploadOriginal(r.id,selected[i],client.user)));
+      failures=results.flatMap((result,i)=>result.status==="rejected" ? [selected[i].name+" · "+result.reason.message] : []);
+      records=records.filter((_,i)=>results[i].status==="fulfilled");
+      selected=selected.filter((_,i)=>results[i].status==="fulfilled");
+      if(!records.length) return notify(failures.join(" / "));
+    }
     update(s => s.documents.unshift(...records));
+    recordOpen("document",records[0].id);
     selected.forEach((f, i) => {
       const record = records[i];
       if (record.type === "PDF") {
         setUploadedFiles(previous => ({...previous, [record.id]:f}));
-        saveDocumentFile(record.id, f).catch(() => notify("This browser could not keep a copy of the PDF. Reselect it after refreshing."));
+        if(!client) saveDocumentFile(record.id, f).catch(() => notify("This browser could not keep a copy of the PDF. Reselect it after refreshing."));
       }
       if (record.type !== "PPT") indexDocument(record, f);
     });
@@ -873,7 +936,7 @@ export function App() {
     SFocus("split");
     SM("document");
     go("workspace");
-    notify("Files added to this course.");
+    notify(failures.length ? failures.join(" / ") : "Files added to this course.");
   }
   function archive(kind, id) {
     update(s => markItems(s, kind, [id], "archived", uid()));
@@ -904,16 +967,6 @@ export function App() {
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     notify("Workspace exported as ZIP + JSON");
   }
-  const heading = (label, title, desc, action) => (
-    <div className="page-heading">
-      <div>
-        <div className="eyebrow">{label}</div>
-        <h1>{title}</h1>
-        <p>{desc}</p>
-      </div>
-      {action}
-    </div>
-  );
   function folderName(name) {
     return ["All", "All folders", "Uncategorized", ...seed.folders].includes(name) ? tr(name) : name;
   }
@@ -960,10 +1013,22 @@ export function App() {
       </Empty>
     );
   }
+  function historyDisclosure(key, name) {
+    const folded = foldedHistory.has(key);
+    const label = tr(folded ? "Expand {name}" : "Collapse {name}", {name});
+    return <button type="button" className="history-disclosure" aria-expanded={!folded} aria-label={label} title={label}
+      onClick={() => setFoldedHistory(previous => {
+        const next = new Set(previous);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      })}><I name="ChevronRight" size={17}/></button>;
+  }
   function chatRows(items, hierarchical = false) {
-    function row(t) {
+    function row(t, disclosure) {
       return (
           <div className="list-row" key={t.id}>
+            {disclosure}
             <button className="row-main" aria-current={hierarchical && chatId === t.id ? "page" : undefined} onClick={() => openChat(t.id)}>
               <I name={t.parent ? "GitBranch" : "MessageCircle"} />
               <div>
@@ -983,7 +1048,7 @@ export function App() {
           </div>
       );
     }
-    if (!hierarchical) return <div className="list">{items.map(row)}</div>;
+    if (!hierarchical) return <div className="list">{items.map(t => row(t))}</div>;
     const children = new Map();
     const ids = new Set(items.map((t) => t.id));
     for (const t of items) {
@@ -993,7 +1058,9 @@ export function App() {
     }
     function branch(t) {
       const sub = children.get(t.id);
-      return <li key={t.id}>{row(t)}{sub && <ul>{sub.map(branch)}</ul>}</li>;
+      const key = "thread:" + t.id;
+      const disclosure = sub ? historyDisclosure(key, display(t, "title")) : <span className="history-disclosure" aria-hidden="true"/>;
+      return <li key={t.id}>{row(t, disclosure)}{sub && !foldedHistory.has(key) && <ul>{sub.map(branch)}</ul>}</li>;
     }
     return <ul className="conversation-tree">{(children.get(null) || []).map(branch)}</ul>;
   }
@@ -1025,15 +1092,7 @@ export function App() {
                 onOpenHighlight={openHighlight}
                 onMouseUp={(e) => select(e, t.id, i)}
                 onKeyUp={(e) => {if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, t.id, i);}}>
-              {m.text
-                .split("\n\n")
-                .map((p, j) =>
-                  j === 0 && m.role === "assistant" ? (
-                    <h3 key={j}>{p}</h3>
-                  ) : (
-                    <p key={j}>{p}</p>
-                  ),
-                )}
+                {m.text.split("\n\n").map((paragraph, j) => <p key={j}>{paragraph}</p>)}
               </HighlightedDocument>
               {m.role === "assistant" && (
                 <>
@@ -1063,6 +1122,7 @@ export function App() {
                       onClick={() =>
                         useSelection("branch", {
                           text: m.text,
+                          wholeMessage:true,
                           start: 0,
                           end: m.text.length,
                           messageIndex: i,
@@ -1091,22 +1151,29 @@ export function App() {
           {tr("Open a reference to read the document here.")}
         </Empty>
       );
-    if (!doc.demo) {
-      if (doc.type !== "PDF" && doc.text) return <HighlightedDocument
+    if (doc.type !== "PDF" && doc.text) return <HighlightedDocument
         className="paper extracted-paper" highlights={documentMarks} choicesById={highlightChoices}
         onOpenHighlight={openHighlight} onMouseUp={e => select(e, "doc")}
         onKeyUp={e => { if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, "doc"); }}
         style={{fontSize:zoom / 100 + "em"}}>
         <h1>{doc.name}</h1><p>{doc.text}</p>
       </HighlightedDocument>;
+    if (!doc.demo) {
       return doc.type === "PDF" && uploadedFiles[doc.id] ? (
         <PdfReader key={doc.id} file={uploadedFiles[doc.id]} page={doc.page}
-          zoom={zoom} highlights={documentMarks} choicesById={highlightChoices} t={tr}
+          zoom={zoom * textScale} highlights={documentMarks} choicesById={highlightChoices} t={tr}
           onPages={(count) => {
             if (doc.pages !== count) update((s) => {
               const record = s.documents.find((d) => d.id === doc.id);
-              if (record) { record.pages = count; record.page = Math.min(record.page, count); }
+              if (record) { record.pages = count; setReadingPage(record,Math.min(record.page,count)); }
             });
+          }}
+          onReady={()=>{
+            const pane=document.querySelector(".reader-scroll");
+            if(!pane || parent) return;
+            const key=pane.dataset.scrollKey;
+            pdfReady.current=key;
+            pane.scrollTop=scrollPositions.current[key] ?? (doc.position?.page===doc.page?doc.position.scrollTop:0) ?? 0;
           }}
           onSelect={(e, layer) => select(e, "doc", undefined, layer)}
           onHighlight={openHighlight} />
@@ -1118,7 +1185,7 @@ export function App() {
               "Save older PPT files as PPTX or PDF before importing." : "No readable document text is available.")}
           {doc.type === "PDF" && <label className="btn pdf-reselect">
             {tr("Choose the original PDF")}
-            <input type="file" accept="application/pdf,.pdf" onChange={(e) => {
+            <input type="file" accept="application/pdf,.pdf" onChange={async (e) => {
               const selected = e.target.files[0];
               if (!selected) return;
               if (selected.name !== (doc.originalName || doc.name) || (doc.bytes && selected.size !== doc.bytes)) {
@@ -1126,8 +1193,9 @@ export function App() {
                 e.target.value = "";
                 return;
               }
+              try { await (client ? uploadOriginal(doc.id,selected,client.user):saveDocumentFile(doc.id,selected)); }
+              catch(error) {notify(error.message);return;}
               setUploadedFiles((files) => ({...files, [doc.id]: selected}));
-              saveDocumentFile(doc.id, selected).catch(() => {});
               if (!doc.text) indexDocument(doc, selected);
             }} />
           </label>}
@@ -1239,77 +1307,61 @@ export function App() {
       {rows.map(({owner,document,thread}) => <button className="continue-row" key={thread?.id || document.id}
         onClick={() => thread ? openChat(thread.id) : openDoc(document.id)}>
         <span className="file-icon"><I name={thread ? "MessageCircle" : "FileText"}/></span>
-        <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),document?.name,document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
+        <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),thread && document?.name,document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
         <span className="resume">{tr("Continue")}<I name="ArrowRight" size={18}/></span></button>)}
     </section>;
   }
   function home() {
+    const courses = db.courses.filter(x => !x.trash && !x.archived);
+    const recent = continueLearning();
     return (
       <div className="page home-page">
-        {heading(
-          tr("YOUR LEARNING SPACE"),
-          tr("My workspace"),
-          tr("Pick up where you left off, or start something new."),
+        <PageHeading title={tr("My workspace")}>
           <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
             {tr("New course")}
-          </B>,
-        )}
-        {continueLearning()}
-        <div className="section-title">
-          <h2>{tr("My courses")}</h2>
-          <span>
-            {db.courses.filter((x) => !x.trash && !x.archived).length} {tr("courses")}
-          </span>
-        </div>
+          </B>
+        </PageHeading>
+        {recent}
+        <div className="section-title"><h2>{tr("My courses")}</h2><span>{courses.length} {tr("courses")}</span></div>
         <div className="course-grid">
-          {db.courses
-            .filter((x) => !x.trash && !x.archived)
-            .map((x) => (
-              <div className="course-card" key={x.id}>
-                <div className="section-title">
-                  <span className="course-icon">
-                    <I name={x.icon || "BookOpen"} size={26} />
-                  </span>
-                  <IB
-                    name="Ellipsis"
-                    label={tr("Options for {name}", {name: display(x, "name")})}
-                    onClick={() => M({ type: "course-menu", id: x.id })}
-                  />
-                </div>
-                <button
-                  className="course-card-body"
-                  onClick={() => switchCourse(x.id)}
-                >
-                  <h2>{display(x, "name")}</h2>
-                  <p>{display(x, "description")}</p>
-                  <div>
-                    {
-                      db.documents.filter((d) => d.course === x.id && !d.trash)
-                        .length
-                    }{" "}
-                    {tr("documents")}
-                    <I name="ArrowUpRight" size={19} />
-                  </div>
-                </button>
+          {courses.map((x) => (
+            <div className="course-card" key={x.id}>
+              <div className="section-title">
+                <span className="course-icon">
+                  <I name={x.icon || "BookOpen"} size={26} />
+                </span>
+                <IB
+                  name="Ellipsis"
+                  label={tr("Options for {name}", {name: display(x, "name")})}
+                  onClick={() => M({ type: "course-menu", id: x.id })}
+                />
               </div>
-            ))}
+              <button className="course-card-body" onClick={() => switchCourse(x.id)}>
+                <h2>{display(x, "name")}</h2>
+                <p>{display(x, "description")}</p>
+                <div>
+                  {db.documents.filter(d => d.course === x.id && !d.trash).length} {tr("documents")}
+                  <I name="ArrowUpRight" size={19} />
+                </div>
+              </button>
+            </div>
+          ))}
         </div>
       </div>
     );
   }
   function overview() {
+    const description = display(c, "description");
     return (
       <div className="page">
-        {heading(
-          tr("COURSE OVERVIEW"),
-          display(c, "name"),
-          display(c, "description"),
+        <PageHeading title={display(c, "name")}>
           <IB
             name="Ellipsis"
             label={tr("Course options")}
             onClick={() => M({ type: "course-menu", id: c.id })}
-          />,
-        )}
+          />
+        </PageHeading>
+        {description && <p className="course-description">{description}</p>}
         {continueLearning(c.id)}
         <section className="summary-preview">
           <div className="section-title">
@@ -1379,7 +1431,7 @@ export function App() {
     );
   }
   function documents() {
-    const canDeleteFolder = db.folders.includes(folder) && !["All folders", "Uncategorized"].includes(folder);
+    const canDeleteFolder = courseFolders.includes(folder) && !["All folders", "Uncategorized"].includes(folder);
     return (
       <div
         className="page"
@@ -1389,14 +1441,11 @@ export function App() {
           upload(e.dataTransfer.files);
         }}
       >
-        {heading(
-          display(c, "name"),
-          tr("Your course, in documents."),
-          tr("A home for the material you’re making sense of."),
+        <PageHeading title={tr("Documents")}>
           <B primary icon="Plus" onClick={() => M({ type: "upload" })}>
             {tr("Add documents")}
-          </B>,
-        )}
+          </B>
+        </PageHeading>
         <div className="toolbar">
           <label className="search-input">
             <I name="Search" />
@@ -1412,7 +1461,7 @@ export function App() {
             value={folder}
             onChange={(e) => SFolder(e.target.value)}
           >
-            {["All folders", "Uncategorized", ...db.folders].map((f) => (
+            {["All folders", "Uncategorized", ...courseFolders].map((f) => (
               <option key={f} value={f}>{folderName(f)}</option>
             ))}
           </select>
@@ -1480,10 +1529,7 @@ export function App() {
     }
     return (
       <div className="page">
-        {heading(
-          display(c, "name"),
-          tr("Follow your curiosity."),
-          tr("Every question has a place. Every branch keeps its context."),
+        <PageHeading title={tr("Conversations")}>
           <B
             primary
             icon="Plus"
@@ -1493,8 +1539,8 @@ export function App() {
             }}
           >
             {tr("New conversation")}
-          </B>,
-        )}
+          </B>
+        </PageHeading>
         <label className="search-input standalone">
           <I name="Search" />
           <input
@@ -1515,10 +1561,14 @@ export function App() {
             </button>
           ))}
         </div>
-        {[...groups].map(([id,items]) => <section className="section" key={id}>
-          <h2>{id ? db.documents.find(d=>d.id===id)?.name || tr("Source unavailable") : tr("Course conversations")}</h2>
-          {chatRows(items, !term)}
-        </section>)}
+        {[...groups].map(([id,items]) => {
+          const name = id ? db.documents.find(d=>d.id===id)?.name || tr("Source unavailable") : tr("Course conversations");
+          const key = "group:" + course + ":" + id;
+          return <section className="section" key={id}>
+            <h2 className="history-group">{!term && historyDisclosure(key, name)}{name}</h2>
+            {(term || !foldedHistory.has(key)) && chatRows(items, !term)}
+          </section>;
+        })}
         {!!chats.length && !matches.length && <Empty title={tr("No matching results.")}><B onClick={() => {Q(""); F("All");}}>{tr("Clear search and filters")}</B></Empty>}
         {!chats.length && (
           <Empty title={tr("Start with a question")}>
@@ -1533,11 +1583,7 @@ export function App() {
       [k.name,aliases(k,"name"),display(k,"description"),k.note].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
     return (
       <div className="page">
-        {heading(
-          display(c, "name"),
-          tr("Knowledge"),
-          tr("Knowledge connected to the places you learned it."),
-        )}
+        <PageHeading title={tr("Knowledge")} />
         <label className="search-input standalone">
           <I name="Search" />
           <input
@@ -1597,14 +1643,14 @@ export function App() {
             <I name="Sparkles" size={13} />{tr("{count} AI suggestions", {count:suggestions})}
           </button> :
         documentContext(record) && <button className="study-topic topic-suggestion" onClick={() => {
-          if (liveModel) void generateDocumentKnowledge(record);
+          if (modelReady) void generateDocumentKnowledge(record);
           else M({type:"knowledge-model-needed"});
         }}><I name="Sparkles" size={13} />{tr("Suggest with AI")}</button>
       )}
     </div>;
   }
   function startPractice(list = questions) {
-    PS({ list, index: 0, results: [] });
+    PS({ list, index: 0, results: [], startedAt: Date.now() });
     A(null);
     Check(false);
   }
@@ -1622,7 +1668,7 @@ export function App() {
         s.practice.unshift({
           id: uid(),
           course: c.id,
-          date: new Date().toLocaleDateString(), updatedAt: Date.now(),
+          date: new Date().toLocaleDateString(), startedAt: session.startedAt, updatedAt: Date.now(),
           results,
           score: scored.length
             ? Math.round(
@@ -1657,7 +1703,7 @@ export function App() {
               }}
             />
           </div>
-          <div className="eyebrow">
+          <div className="question-meta">
             {tr(q.topic)} · {tr(q.kind)}
           </div>
           <h1>{tr(q.prompt)}</h1>
@@ -1719,7 +1765,7 @@ export function App() {
         </div>
       );
     }
-    return <PracticeLibrary course={c} questions={questions} history={db.practice.filter(p => p.course === c.id)}
+    return <PracticeLibrary questions={questions} history={db.practice.filter(p => p.course === c.id)}
       saved={db.questions} toggleSaved={id => update(s => {
         s.questions = s.questions.includes(id) ? s.questions.filter(q => q !== id) : [...s.questions,id];
       })} start={startPractice} add={() => M({type:"add-exercises"})} tab={tab} setTab={ST}/>;
@@ -1829,7 +1875,7 @@ export function App() {
             </div>
             {!parent && doc && (doc.demo || uploadedFiles[doc.id] || doc.text) && (
               <div className="reader-controls">
-                {(doc.demo || doc.type === "PDF") && <>
+                {(doc.pages > 1 && (doc.demo || doc.type === "PDF")) && <>
                 <IB
                   name="ChevronLeft"
                   label={tr("Previous page")}
@@ -1946,10 +1992,11 @@ export function App() {
                 </Empty>
               )}
               {busy && (
-                <p className="thinking" role="status">{tr(liveModel ? "Waiting for the model…" : "Preparing an example response…")}</p>
+                <p className="thinking" role="status">{tr("Waiting for the model…")}</p>
               )}
             </div>
             <div className="composer-wrap">
+              {!modelReady && connectionNotice("conversation")}
               <div className="composer">
                 {!busy && attachments.length > 0 && <div className="composer-files" aria-label={tr("Attached documents")}>
                   {attachmentRecords().map(record => <div className="composer-file" key={record.id}>
@@ -2006,16 +2053,14 @@ export function App() {
                   <button
                     className="send-button"
                     aria-label={tr("Send message")}
-                    disabled={!canSend()}
+                    disabled={!canSubmitDraft()}
                     onClick={send}
                   >
                     <I name="ArrowUp" size={20} />
                   </button>
                 </div>
               </div>
-              <div className="composer-note">
-                {liveModel ? liveModel.label : tr("Demo responses · Always check the original source")}
-              </div>
+              {modelReady && <div className="composer-note">{modelSettingsLink(liveModel.label)}</div>}
             </div>
           </section>
         </div>
@@ -2043,11 +2088,8 @@ export function App() {
   function summaryPage() {
     return (
       <div className="page summary-page">
-        {heading(
-          display(c, "name"),
-          tr("The bigger picture."),
-          tr("Your course, connected and always yours to refine."),
-          <select
+        <PageHeading title={tr("Course summary")}>
+          {versions.length > 0 && <select
             aria-label={tr("Summary version")}
             value={version}
             onChange={(e) => V(Number(e.target.value))}
@@ -2057,8 +2099,8 @@ export function App() {
                 {tr("Version")} {versions.length - i} · {v.date}
               </option>
             ))}
-          </select>,
-        )}
+          </select>}
+        </PageHeading>
         <div className="summary-actions">
           <B icon="MessageCircle" disabled={!summary} onClick={() => {
             newChat(null, null, tr("Course summary"));
@@ -2151,8 +2193,38 @@ export function App() {
       </div>
     );
   }
+  function modelSettingsLink(label = tr("Configure AI model"), id) {
+    return <a id={id} className="model-settings-link" href={"#" + modelSettingsRoute} onClick={event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      setSetupOrigin({route, quick:modal?.type === "quick"});
+      M(null);
+      setQuickError("");
+      go(modelSettingsRoute);
+    }}>{label}</a>;
+  }
+  function connectionNotice(composer) {
+    const attempted = blockedComposer === composer;
+    const message = chatConnection
+      ? (attempted ? "Message not sent. Re-enter your API key to send this draft." : "Enter your API key to send messages.")
+      : (attempted ? "Message not sent. Connect AI to send this draft." : "Connect AI to send messages.");
+    return <div className="connection-notice">
+      <span role={attempted ? "alert" : undefined}>{tr(message)}</span>
+      {modelSettingsLink(tr("Set up AI"), "connect-" + composer)}
+    </div>;
+  }
   function settings() {
-    return <WorkspaceSettings preferences={db.settings} themeColor={themeColor}
+    return <WorkspaceSettings connected={!!client} preferences={db.settings} themeColor={themeColor}
+      section={route === modelSettingsRoute ? "AI models" : settingsSection}
+      setSection={name => {
+        if (name === "AI models") go(modelSettingsRoute);
+        else {setSettingsSection(name);go("settings");}
+      }}
+      returnToQuestion={setupOrigin ? () => {
+        go(setupOrigin.route);
+        if (setupOrigin.quick) M({type:"quick"});
+        setSetupOrigin(null);
+      } : undefined}
       changePreference={(key, value) => update(s => { s.settings[key] = value; })}
       resetAccent={() => update(s => { delete s.settings.accent; })}
       modelConfig={modelConfig} updateModelConfig={change => update(s => {s.ai = change(s.ai || emptyAI);})}
@@ -2165,13 +2237,12 @@ export function App() {
       exportData={exportData} openTrash={() => go("trash")} />;
   }
   function trash() {
+    const items = ["courses", "documents", "chats"].flatMap(kind => db[kind]
+      .filter(x => (x.trash || x.archived) && (filter === "All" || (filter === "Trash" ? x.trash : x.archived)))
+      .map(item => ({kind, item})));
     return (
       <div className="page">
-        {heading(
-          tr("WORKSPACE"),
-          tr("Room to change your mind."),
-          tr("Restore items moved together and their parent folders."),
-        )}
+        <PageHeading title={tr("Archive & Trash")} />
         <div className="tabs">
           {["All", "Trash", "Archive"].map((t) => (
             <button
@@ -2183,46 +2254,25 @@ export function App() {
             </button>
           ))}
         </div>
-        {["courses", "documents", "chats"].flatMap((kind) =>
-          db[kind]
-            .filter(
-              (x) =>
-                (x.trash || x.archived) &&
-                (filter === "All" ||
-                  (filter === "Trash" ? x.trash : x.archived)),
-            )
-            .map((x) => (
-              <div className="list-row" key={x.id}>
-                <I
-                  name={
-                    kind === "documents"
-                      ? "FileText"
-                      : kind === "courses"
-                        ? tr("Folder")
-                        : "MessageCircle"
-                  }
-                />
-                <div className="grow">
-                  <h3>{display(x, "name") || display(x, "title")}</h3>
-                  <p>
-                    {tr({courses: "Course", documents: "Documents", chats: "Conversations"}[kind])} · {x.trash ? tr("In Trash") : tr("Archived")}
-                  </p>
-                </div>
-                <B
-                  icon="Undo2"
-                  onClick={() => {
-                    update(s => restoreItems(s, kind, x.id));
-                    notify("Restored");
-                  }}
-                >
-                  {tr("Restore")}
-                </B>
-              </div>
-            )),
-        )}
-        {!["courses", "documents", "chats"].some((k) =>
-          db[k].some((x) => x.trash || x.archived),
-        ) && (
+        {items.length > 0 && <p className="restore-hint">{tr("Restore items moved together and their parent folders.")}</p>}
+        {items.map(({kind, item}) => (
+          <div className="list-row" key={kind + item.id}>
+            <I name={{courses: "Folder", documents: "FileText", chats: "MessageCircle"}[kind]} />
+            <div className="grow">
+              <h3>{display(item, "name") || display(item, "title")}</h3>
+              <p>
+                {tr({courses: "Course", documents: "Documents", chats: "Conversations"}[kind])} · {item.trash ? tr("In Trash") : tr("Archived")}
+              </p>
+            </div>
+            <B icon="Undo2" onClick={() => {
+              update(s => restoreItems(s, kind, item.id));
+              notify("Restored");
+            }}>
+              {tr("Restore")}
+            </B>
+          </div>
+        ))}
+        {!items.length && (
           <Empty title={tr("Everything is where you left it")}>
             {tr("Archived and deleted items will appear here.")}
           </Empty>
@@ -2238,6 +2288,7 @@ export function App() {
     const type = modal?.type;
     if (!type) return null;
     const close = () => {
+      if (type === "delete-account" && deletingAccount) return;
       if (type === "quick" && quickDraft.trim()) {
         M({ type: "close-quick" });
         return;
@@ -2247,7 +2298,37 @@ export function App() {
     };
     let title = "",
       body;
-    if (["new-course", "new-folder", "rename"].includes(type)) {
+    if (type === "account") {
+      title = tr("Account");
+      body = <>
+        <div className="account-identity"><span>{tr("Signed in as")}</span><strong dir="auto">{username}</strong></div>
+        <div className="menu-list">
+          <button onClick={() => M({type:"username", previousUsername:username})}><I name="Pencil"/>{tr("Change username")}</button>
+          <button onClick={() => M({type:"password"})}><I name="LockKeyhole"/>{tr("Change password")}</button>
+          <button onClick={() => {M(null); onLogout();}}><I name="LogOut"/>{tr("Sign out")}</button>
+          {onDeleteAccount && <button className="delete-account-action" onClick={() => M({type:"delete-account"})}>
+            <I name="Trash2"/>{tr("Delete account")}
+          </button>}
+        </div>
+      </>;
+    } else if (type === "delete-account") {
+      title = tr("Delete account");
+      body = <DeleteAccountForm username={username} busy={deletingAccount} cancel={() => M({type:"account"})}
+        confirm={async password => {
+          setDeletingAccount(true);
+          try { await onDeleteAccount(password); }
+          finally { setDeletingAccount(false); }
+        }}/>;
+    } else if (type === "username" || type === "password") {
+      const editingName = type === "username";
+      title = tr(editingName ? "Change username" : "Change password");
+      body = <AccountForm field={type} username={editingName ? modal.previousUsername : username}
+        save={editingName ? onChangeUsername : onChangePassword} cancel={() => M({type:"account"})}
+        onSaved={() => {
+          M(current => current?.type === type ? (editingName ? {type:"account"} : null) : current);
+          notify(editingName ? "Username changed." : "Password changed.");
+        }}/>;
+    } else if (["new-course", "new-folder", "rename"].includes(type)) {
       title =
         type === "new-course"
           ? tr("Create a course")
@@ -2274,9 +2355,9 @@ export function App() {
               } else if (type === "new-folder") {
                 const name = values.name.trim();
                 const reserved = ["All folders", "Uncategorized", "所有文件夹", "未分类"];
-                if ([...db.folders, ...reserved].some(folder => folder.toLowerCase() === name.toLowerCase()))
+                if ([...courseFolders, ...reserved].some(folder => folder.toLowerCase() === name.toLowerCase()))
                   return notify("A folder with this name already exists.");
-                update(s => s.folders.push(name));
+                update(s => {s.folderNames ||= {}; s.folderNames[c.id]=[...courseFolders,name];});
                 SFolder(name);
               } else
                 update((s) => {
@@ -2357,7 +2438,7 @@ export function App() {
       title = tr("Suggest with AI");
       body = <>
         <p>{tr("Configure a default chat model to generate knowledge suggestions from this document.")}</p>
-        <B primary onClick={() => {M(null); go("settings");}}>{tr("Open settings")}</B>
+        {modelSettingsLink()}
       </>;
     } else if (type === "review-knowledge") {
       const record = db.documents.find(item => item.id === modal.id);
@@ -2499,7 +2580,7 @@ export function App() {
       title = tr("Move to folder");
       body = (
         <div className="menu-list">
-          {["Uncategorized", ...db.folders].map((f) => (
+          {["Uncategorized", ...courseFolders].map((f) => (
             <button
               key={f}
               onClick={() => {
@@ -2568,7 +2649,7 @@ export function App() {
       );
     } else if (type === "delete-folder") {
       const name = modal.folder;
-      const count = db.documents.filter(document => document.folder === name).length;
+      const count = db.documents.filter(document => document.course===c.id && document.folder === name).length;
       title = tr("Delete folder {name}", {name: folderName(name)});
       body = <>
         <p>{count
@@ -2578,9 +2659,9 @@ export function App() {
           <B onClick={close}>{tr("Cancel")}</B>
           <B className="btn danger" icon="Trash2" onClick={() => {
             update(state => {
-              state.folders = state.folders.filter(folder => folder !== name);
+              state.folderNames ||= {}; state.folderNames[c.id]=courseFolders.filter(folder=>folder!==name);
               for (const document of state.documents) {
-                if (document.folder === name) document.folder = "Uncategorized";
+                if (document.course===c.id && document.folder===name) document.folder="Uncategorized";
               }
             });
             SFolder(count ? "Uncategorized" : "All folders");
@@ -2597,7 +2678,7 @@ export function App() {
       }}/>;
     } else if (type === "search") {
       title = modal.scope ? tr("Search this course") : tr("Search your workspace");
-      body = <WorkspaceSearch restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c.id : null}
+      body = <WorkspaceSearch user={client?.user} restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c.id : null}
         openCourse={(id) => {switchCourse(id); M(null);}}
         openDocument={openDoc} openChat={(id,index) => {openChat(id); if(index >= 0) setJump("message-"+id+"-"+index);}}
         openKnowledge={(id) => {
@@ -2644,7 +2725,8 @@ export function App() {
           <B
             primary
             onClick={() => {
-              newChat(null, null, display(k, "name"));
+              const id=newChat(null, null, display(k, "name"));
+              setPendingChat(value=>value?.id===id?{...value,knowledgeId:k.id}:value);
               SFocus("split");
               SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
               M(null);
@@ -2691,14 +2773,12 @@ export function App() {
       );
     } else if (type === "outline") {
       title = tr("Document outline");
+      const sections = doc?.demo && ["mpi", "mpi2"].includes(doc.id)
+        ? [["Introduction", 1], ["Point-to-point communication", 12], ["Collective communication", 32], ["Performance considerations", 40]].filter(([, n]) => n <= doc.pages)
+        : [[doc?.name || tr("Document"), 1]];
       body = (
         <div className="menu-list">
-          {[
-            ["Introduction", 1],
-            ["Point-to-point communication", 12],
-            ["Collective communication", 32],
-            ["Performance considerations", 40],
-          ].map(([name, n]) => (
+          {sections.map(([name, n]) => (
             <button
               key={name}
               onClick={() => {
@@ -2811,7 +2891,8 @@ export function App() {
             )}
           </div>
           {quickBusy && <p role="status">{tr("Waiting for the model…")}</p>}
-          {quickError && <p role="alert">{quickError}</p>}
+          {!modelReady && connectionNotice("quick")}
+          {quickError && <p role="alert">{quickError} {modelReady && modelSettingsLink()}</p>}
           <form onSubmit={event => { event.preventDefault(); sendQuick(); }}>
             <label className="search-input">
               <input
@@ -2820,8 +2901,9 @@ export function App() {
                 value={quickDraft}
                 disabled={quickBusy}
                 onChange={(e) => SQD(e.target.value)}
+                onKeyDown={e => { if (e.key === "Enter" && e.nativeEvent.isComposing) e.preventDefault(); }}
               />
-              <button className="send-button" disabled={quickBusy || !quickDraft.trim()} aria-label={tr("Send quick question")}>
+              <button type="submit" className="send-button" disabled={quickBusy || !quickDraft.trim()} aria-label={tr("Send quick question")}>
                 <I name="ArrowUp" />
               </button>
             </label>
@@ -2866,7 +2948,7 @@ export function App() {
       );
     }
     return (
-      <Dialog key={type} title={title} close={close} variant={type === "search" ? "workspace-search" : undefined}>
+      <Dialog key={type} title={title} close={close} variant={type === "search" ? "workspace-search" : ["account","username","password","delete-account"].includes(type) ? "account-dialog" : undefined}>
         {body}
       </Dialog>
     );
@@ -2882,8 +2964,8 @@ export function App() {
             { settings: "Settings", trash: "Archive & Trash" }[route] ||
             "My workspace";
   const currentNav = route === "workspace" ? "documents" : route === "summary" ? "overview" : route;
-  function railLabel(key) {
-    const label = tr(key);
+  function railLabel(key, values) {
+    const label = tr(key, values);
     return {"aria-label": label, "data-rail-tip": expanded ? undefined : label, title: undefined};
   }
   return (
@@ -2897,32 +2979,31 @@ export function App() {
           <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
             {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
         </div>
-        <nav>
-          <button
-            className={route === "home" ? "active" : ""}
-            onClick={() => go("home")}
-            {...railLabel("My courses")}
-            aria-current={route === "home" ? "page" : undefined}
-          >
-            <I name="House" />
-            <span>{tr("My courses")}</span>
-          </button>
-          <div className="nav-divider" />
-          {nav.map(([r, icon, label]) => (
+        <SidebarSections tree={expanded && route === "workspace" &&
+          <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
+            selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat} />}>
+          <nav>
             <button
-              key={r}
-              {...railLabel(label)}
-              className={currentNav === r ? "active" : ""}
-              aria-current={currentNav === r ? "page" : undefined}
-              onClick={() => go(r)}
+              className={route === "home" ? "active" : ""}
+              onClick={() => go("home")}
+              {...railLabel("My courses")}
+              aria-current={route === "home" ? "page" : undefined}
             >
-              <I name={icon} />
-              <span>{tr(label)}</span>
+              <I name="House" />
+              <span>{tr("My courses")}</span>
             </button>
-          ))}
-        </nav>
-        {expanded && route === "workspace" && <ReadingTree docs={docs} chats={chats} docId={docId}
-          chatId={pendingChat ? pendingChat.parent : chatId} selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat} />}
+            <div className="nav-divider" />
+            {nav.map(([r, icon, label]) => (
+              <button key={r} {...railLabel(label)}
+                className={currentNav === r ? "active" : ""}
+                aria-current={currentNav === r ? "page" : undefined}
+                onClick={() => go(r)}>
+                <I name={icon} />
+                <span>{tr(label)}</span>
+              </button>
+            ))}
+          </nav>
+        </SidebarSections>
         <div className="sidebar-bottom">
           <button
             {...railLabel("Archive & Trash")}
@@ -2935,14 +3016,18 @@ export function App() {
           </button>
           <button
             {...railLabel("Settings")}
-            aria-current={route === "settings" ? "page" : undefined}
+            aria-current={route === "settings" || route === modelSettingsRoute ? "page" : undefined}
             onClick={() => go("settings")}
-            className={route === "settings" ? "active" : ""}
+            className={route === "settings" || route === modelSettingsRoute ? "active" : ""}
           >
             <I name="Settings2" />
             <span>{tr("Settings")}</span>
           </button>
-          <div className="avatar">W</div>
+          {client ? <button className="rail-account" onClick={() => M({type:"account"})}
+            aria-haspopup="dialog" {...railLabel("Account · {username}", {username})}>
+            <CircleUserRound size={20} strokeWidth={1.7} aria-hidden="true"/>
+            <span dir="auto">{username}</span>
+          </button> : <div className="avatar">W</div>}
         </div>
       </aside>
       {expanded && <SidebarResizeHandle width={sidebarWidth} setWidth={setSidebarWidth}/>}
@@ -2955,7 +3040,7 @@ export function App() {
                   className="course-switch"
                   onClick={() => M({ type: "course-switch" })}
                 >
-                  {display(c, "name")}
+                  <span>{display(c, "name")}</span>
                   <I name="ChevronDown" size={16} />
                 </button>
                 <I name="ChevronRight" size={16} />
@@ -3005,6 +3090,7 @@ export function App() {
               workspace,
               summary: summaryPage,
               settings,
+              [modelSettingsRoute]: settings,
               trash,
             }[route] || home
           )()}

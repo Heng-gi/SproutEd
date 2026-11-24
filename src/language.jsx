@@ -1,10 +1,15 @@
 import React, {createContext, useContext, useEffect, useState} from "react";
 import chinese from "./zh.json";
 import {seed} from "./data";
+import {legacySeed} from "./legacyExamples.js";
 
 const LanguageContext = createContext(null);
-const originals = new Map([...seed.courses, ...seed.chats, ...seed.knowledge,
-  ...Object.values(seed.summaries).flat()].map((item) => [item.id, item]));
+const originals = [seed, legacySeed].map(example => new Map([
+  ...example.courses, ...example.chats, ...example.knowledge, ...Object.values(example.summaries).flat(),
+].map(item => [item.id, item])));
+function isExampleText(item, field) {
+  return item && originals.some(byId => byId.has(item.id) && byId.get(item.id)[field] === item[field]);
+}
 
 export function LanguageProvider({children}) {
   const [language, setLanguage] = useState(() => {
@@ -22,12 +27,12 @@ export function LanguageProvider({children}) {
   }
   function display(item, field) {
     const value = item?.[field];
-    return originals.get(item?.id)?.[field] === value ? t(value) : value;
+    return isExampleText(item, field) ? t(value) : value;
   }
   // Search both spellings of built-in examples, including when the interface is in English.
   function aliases(item, field) {
     const value = item?.[field];
-    return originals.get(item?.id)?.[field] === value && Object.hasOwn(chinese, value) ? chinese[value] : "";
+    return isExampleText(item, field) && Object.hasOwn(chinese, value) ? chinese[value] : "";
   }
   return <LanguageContext.Provider value={{language, t, display, aliases,
     toggleLanguage: () => setLanguage((old) => old === "zh" ? "en" : "zh")}}>

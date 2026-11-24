@@ -1,6 +1,10 @@
 # Prototype Instructions
 
-AILearner uses Geist, gray surfaces, 16–18px body text and a desktop-first two-panel reader. Keep the original monochrome Orbit logo. Only the active sidebar icon takes the user's accent color. Collapsed icons show their names on hover and keyboard focus in the selected language. The top bar holds the Chinese/English switch and the single Quick Ask entry.
+AILearner uses Geist, gray surfaces and a desktop-first two-panel reader. Keep the original monochrome Orbit logo. Only the active sidebar icon takes the user's accent color. Collapsed icons show their names on hover and keyboard focus in the selected language. The top bar holds the Chinese/English switch and the single Quick Ask entry.
+
+Use a single page title alongside the main action. Pages use the full space beside the navigation rail with equal side margins. Course and document grids adapt to their available width. At Medium, use about 20px for body text and 18px for navigation and list titles. Keep the three text size settings.
+
+In history, allow each source group and parent conversation to fold independently. Searching includes folded descendants. In the expanded reader sidebar, keep a draggable horizontal divider between navigation and the conversation tree. Remember its height and keep each section scrollable.
 
 Run the local server yourself and open the preview in the browser available to this environment. Do not give the user server-start instructions when you can run it.
 
@@ -19,3 +23,11 @@ Keep the course overview free of the document, knowledge, and practice count str
 Deleting a document folder moves its documents to Uncategorized and preserves the documents and their conversations. Confirm the move before deleting a populated folder. Give knowledge rows horizontal padding and keep imported exercises editable before saving them to the course.
 
 Keep AI connections, model definitions, and retrieval policy separate. API keys stay in page memory and outside workspace data or exports. Validate each protocol through its actual model endpoint. Indicate document-index readiness separately from saved RAG settings.
+
+Configure chat, embeddings and reranking in one form with one service and one key. Offer named choices for supported purposes and allow custom model IDs. Keep retrieval tuning in advanced settings. When AI is disconnected, show a setup action at the composer, respond to attempted sends, and retain drafts across the setup round trip. About describes AILearner. Offer Small, Medium and Large text throughout the workspace, including the reader and conversations.
+
+In the database-backed app, register and sign in with a username. Show the current username in the sidebar and its collapsed tooltip. Open the username, password and sign-out actions from that entry. Renaming requires the current password and keeps the same workspace and active sessions.
+
+Give new accounts one clearly labelled database course with one short handout, one example conversation and one linked concept. Recent activity begins with the user’s first visit. Preserve personal edits when retiring earlier examples.
+
+Offer account deletion in the signed-in account menu alongside sign out. Show whose account will be deleted, require the current password and an explicit permanent-deletion action, and remove records and originals only for that account.

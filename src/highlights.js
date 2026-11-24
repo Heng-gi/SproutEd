@@ -81,6 +81,7 @@ export function resolveHighlights(content, highlights) {
   return highlights.flatMap(highlight => {
     const {text, start, end, prefix, suffix} = highlight;
     if (!text) return [];
+    if (highlight.wholeMessage) return [{...highlight,start:0,end:content.length}];
     if (Number.isInteger(start) && end === start + text.length && content.slice(start, end) === text) {
       return [{...highlight, start, end}];
     }

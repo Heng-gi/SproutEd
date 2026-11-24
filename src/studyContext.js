@@ -67,7 +67,8 @@ export function messageAttachment(record, courseId) {
 }
 
 export function documentContext(document) {
-  if (!document?.demo) return document?.text || "";
+  if (document?.text) return document.text;
+  if (!document?.demo) return "";
   if (["mpi", "mpi2"].includes(document.id)) {
     return "MPI collective communication. In all-to-all exchange, every process sends data to every other process. MPI_Alltoall uses the same count for every destination. MPI_Alltoallv supports variable counts. Counts describe the size of each data block and displacements describe where it begins.";
   }

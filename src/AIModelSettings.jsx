@@ -3,11 +3,13 @@ import {Plus, Server} from "lucide-react";
 import {uid} from "./data";
 import {useLanguage} from "./language";
 import {testModel} from "./modelApi";
-import {normalizeBaseUrl, protocolPurposes, providerPresets, purposeLabels, removeModels, upsertRecord} from "./modelSettings";
+import {QuickModelSetup} from "./QuickModelSetup";
+import {RetrievalSettings} from "./RetrievalSettings";
+import {normalizeBaseUrl, supportedPurposes, providerPresets, purposeLabels, removeModels, upsertRecord} from "./modelSettings";
 
 function ConnectionForm({connection, hasKey, save, close}) {
   const {t} = useLanguage();
-  const [details, setDetails] = useState(connection || {provider:"custom", name:"", baseUrl:"", auth:"none", protocol:"openai"});
+  const [details, setDetails] = useState(connection || {provider:"custom", name:"", ...providerPresets.custom});
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
   const sameEndpoint = details.baseUrl.trim().replace(/\/+$/, "") === connection?.baseUrl && details.auth === connection?.auth;
@@ -47,7 +49,7 @@ function ConnectionForm({connection, hasKey, save, close}) {
       </label>
       <label>{t("Authentication")}
         <select value={details.auth} onChange={event => set("auth", event.target.value)}>
-          <option value="none">{t("No API key")}</option><option value="bearer">Bearer</option>
+          <option value="none">{t("No API key")}</option><option value="bearer">{t("Bearer (OpenAI-compatible)")}</option>
           <option value="api-key">api-key</option><option value="x-api-key">x-api-key</option>
           <option value="x-goog-api-key">x-goog-api-key</option>
         </select>
@@ -85,7 +87,7 @@ function ModelForm({config, connection, model, save, close}) {
     <h3>{t(model ? "Edit model" : "Add model")}</h3>
     <div className="ai-fields">
       <label>{t("Model type")}<select value={purpose} disabled={Boolean(model)} onChange={event => setPurpose(event.target.value)}>
-        {protocolPurposes[connection.protocol].map(key => <option key={key} value={key}>{t(purposeLabels[key])}</option>)}
+        {(model ? [model.purpose] : supportedPurposes(connection)).map(key => <option key={key} value={key}>{t(purposeLabels[key])}</option>)}
       </select></label>
       <label>{t("Display name")}<input value={label} maxLength={100} onChange={event => setLabel(event.target.value)}/></label>
       <label className="ai-wide">{t("Model ID")}<input autoFocus required value={modelName}
@@ -99,7 +101,23 @@ function ModelForm({config, connection, model, save, close}) {
   </form>;
 }
 
-export function AIModelSettings({config, updateConfig, keys, setKey}) {
+export function AIModelSettings({advanced, setAdvanced, onReady, ...props}) {
+  const {t} = useLanguage();
+  return <div className="ai-settings">
+    {advanced ? <>
+      <button className="setting-button setup-switch" onClick={() => setAdvanced(false)}>{t("Back to quick setup")}</button>
+      <AdvancedModelSettings {...props}/>
+      <details className="retrieval-options"><summary>{t("Retrieval parameters")}</summary>
+        <RetrievalSettings config={props.config} updateConfig={props.updateConfig}/>
+      </details>
+    </> : <>
+      <QuickModelSetup {...props} onReady={onReady}/>
+      <button className="setting-button setup-switch" onClick={() => setAdvanced(true)}>{t("Advanced settings")}</button>
+    </>}
+  </div>;
+}
+
+function AdvancedModelSettings({config, updateConfig, keys, setKey}) {
   const {t} = useLanguage();
   const [editor, setEditor] = useState(null);
   const [confirm, setConfirm] = useState(null);
@@ -133,7 +151,7 @@ export function AIModelSettings({config, updateConfig, keys, setKey}) {
       }));
       setStatus(dimensions ? {label:"Connection works · {count} dimensions", values:{count:dimensions}} : {label:"Connection works"});
     } catch (error) {
-      if (!controller.signal.aborted) setStatus({label:error.message, values:{status:error.status}, failed:true});
+      if (!controller.signal.aborted) setStatus({label:error.message, values:error.values, failed:true});
     } finally {
       if (inFlight.current.get(model.id) === controller) inFlight.current.delete(model.id);
     }
@@ -141,17 +159,6 @@ export function AIModelSettings({config, updateConfig, keys, setKey}) {
 
   const connection = config.connections.find(item => item.id === editor?.connectionId);
   return <div className="ai-settings">
-    <label className="setting-row ai-default">
-      <span><strong>{t("Default chat model")}</strong><small>{t("Used by the reading workspace and Quick Ask.")}</small></span>
-      <select aria-label={t("Default chat model")} value={config.chatModelId || ""}
-        onChange={event => updateConfig(previous => ({...previous, chatModelId:event.target.value || null}))}>
-        <option value="">{t("Demo assistant")}</option>
-        {config.models.filter(model => model.purpose === "chat").map(model => <option key={model.id} value={model.id}>
-          {model.label} · {config.connections.find(item => item.id === model.connectionId)?.name}
-        </option>)}
-      </select>
-    </label>
-
     <div className="ai-heading">
       <h3>{t("API connections")}</h3>
       <button className="btn primary" onClick={() => {setConfirm(null); setEditor({kind:"connection"});}}><Plus size={16}/>{t("Add connection")}</button>

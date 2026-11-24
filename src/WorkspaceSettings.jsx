@@ -1,14 +1,14 @@
 import React, {useState} from "react";
-import {ArrowUpRight, Database, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
+import {ArrowLeft, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
 import {useLanguage} from "./language";
 import {AIModelSettings} from "./AIModelSettings";
-import {RetrievalSettings} from "./RetrievalSettings";
+import {textSizes, readingSize} from "./theme";
+import {PageHeading} from "./PageHeading";
 
 const sections = [
   ["Appearance", PanelTop],
   ["Language", Languages],
   ["AI models", Sparkles],
-  ["RAG retrieval", Database],
   ["Privacy & data", Vault],
   ["About", Info],
 ];
@@ -20,9 +20,9 @@ function Row({label, detail, children}) {
   </div>;
 }
 
-export function WorkspaceSettings({preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, setApiKey}) {
+export function WorkspaceSettings({connected, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, setApiKey}) {
   const {t, language, toggleLanguage} = useLanguage();
-  const [section, setSection] = useState("Appearance");
+  const [advanced, setAdvanced] = useState(false);
 
   function content() {
     switch (section) {
@@ -41,9 +41,9 @@ export function WorkspaceSettings({preferences, themeColor, changePreference, re
             <button type="button" className="setting-button" disabled={!preferences.accent} onClick={resetAccent}>{t("Reset to default")}</button>
           </div>
         </Row>
-        <Row label={t("Text size")} detail={t("Changes the size of reading and conversation text.")}>
-          <select aria-label={t("Text size")} value={preferences.fontSize} onChange={e => changePreference("fontSize", Number(e.target.value))}>
-            {[16, 17, 18, 20].map(size => <option value={size} key={size}>{size} px</option>)}
+        <Row label={t("Text size")} detail={t("Applies to the workspace, documents and conversations.")}>
+          <select aria-label={t("Text size")} value={readingSize(preferences.fontSize)} onChange={e => changePreference("fontSize", Number(e.target.value))}>
+            {textSizes.map(([size, label]) => <option value={size} key={size}>{t(label)}</option>)}
           </select>
         </Row>
       </>;
@@ -53,10 +53,15 @@ export function WorkspaceSettings({preferences, themeColor, changePreference, re
           <option value="en">English</option>
         </select>
       </Row>;
-      case "AI models": return <AIModelSettings config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys} setKey={setApiKey}/>;
-      case "RAG retrieval": return <RetrievalSettings config={modelConfig} updateConfig={updateModelConfig} openModels={() => setSection("AI models")}/>;
+      case "AI models": return <>
+        {returnToQuestion && <button className="setting-button setup-return" onClick={returnToQuestion}>
+          <ArrowLeft size={15}/>{t("Return to study")}
+        </button>}
+        <AIModelSettings config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys} setKey={setApiKey}
+          advanced={advanced} setAdvanced={setAdvanced} onReady={returnToQuestion}/>
+      </>;
       case "Privacy & data": return <>
-        <p className="settings-note">{t("Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
+        <p className="settings-note">{t(connected ? "Your course data is stored in MySQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
         <Row label={t("Workspace export")}>
           <button className="setting-button" onClick={exportData}><Download size={16}/>{t("Export ZIP + JSON")}</button>
         </Row>
@@ -64,20 +69,16 @@ export function WorkspaceSettings({preferences, themeColor, changePreference, re
           <button className="setting-button" onClick={openTrash}><Trash2 size={16}/>{t("Open Archive & Trash")}</button>
         </Row>
       </>;
-      case "About": return <Row label="AILearner" detail={t("Personal Learning Assistant · Frontend prototype")}>
-        <a className="setting-button" href="https://github.com/HKUDS/DeepTutor" target="_blank" rel="noreferrer">
-          {t("Explore DeepTutor")}<ArrowUpRight size={16}/>
-        </a>
-      </Row>;
+      case "About": return <Row label="AILearner" detail={t("Read course materials, discuss passages and revisit your learning history.")}/>;
     }
   }
 
   return <div className="page workspace-settings">
-    <h1>{t("Settings")}</h1>
+    <PageHeading title={t("Settings")} />
     <div className="settings-layout">
       <nav aria-label={t("Settings sections")}>
         {sections.map(([name, Icon]) => <button key={name} aria-current={section === name ? "page" : undefined}
-          onClick={() => setSection(name)}><Icon size={17} aria-hidden="true"/>{t(name)}</button>)}
+          onClick={() => {setAdvanced(false);setSection(name);}}><Icon size={17} aria-hidden="true"/>{t(name)}</button>)}
       </nav>
       <section className="settings-content" aria-labelledby="settings-section-title">
         <h2 id="settings-section-title">{t(section)}</h2>

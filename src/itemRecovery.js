@@ -3,6 +3,7 @@ import {conversationSubtree} from "./highlights.js";
 const collections = ["courses", "documents", "chats"];
 
 export function markItems(db, kind, ids, flag, batch, includeChats = true) {
+  const markedAt=Date.now();
   const roots = new Set(ids);
   const courses = kind === "courses" ? roots : new Set();
   const docs = kind === "documents" ? roots : new Set();
@@ -14,6 +15,7 @@ export function markItems(db, kind, ids, flag, batch, includeChats = true) {
         || (collection === "chats" && chats.has(item.id));
       if (affected && !item[flag] && !(flag === "archived" && item.trash)) {
         item[flag] = true;
+        item[flag==="trash" ? "deletedAt" : "archivedAt"]=markedAt;
         item[flag+"Batch"] = batch;
       }
     }
@@ -25,7 +27,7 @@ export function restoreItems(db, kind, id) {
   if (!selected) return;
   const flag = selected.trash ? "trash" : "archived";
   const batch = selected[flag+"Batch"];
-  function clear(item, key) {item[key] = false; delete item[key+"Batch"];}
+  function clear(item, key) {item[key] = false; delete item[key+"Batch"];delete item[key==="trash"?"deletedAt":"archivedAt"];}
   for (const group of collections) {
     for (const item of db[group]) {
       if (item === selected || (batch && item[flag+"Batch"] === batch)) {

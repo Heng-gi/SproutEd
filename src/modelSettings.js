@@ -1,11 +1,12 @@
 export const providerPresets = {
-  custom: {label:"OpenAI-compatible (custom)", protocol:"openai", auth:"none", baseUrl:""},
+  custom: {label:"OpenAI-compatible (custom)", protocol:"openai", auth:"bearer", baseUrl:""},
   openai: {label:"OpenAI", protocol:"openai", auth:"bearer", baseUrl:"https://api.openai.com/v1"},
+  siliconflow: {label:"SiliconFlow", protocol:"openai", auth:"bearer", baseUrl:"https://api.siliconflow.cn/v1"},
   ollama: {label:"Ollama", protocol:"ollama", auth:"none", baseUrl:"http://localhost:11434"},
   lmstudio: {label:"LM Studio", protocol:"openai", auth:"none", baseUrl:"http://localhost:1234/v1"},
   vllm: {label:"vLLM / LocalAI", protocol:"openai", auth:"none", baseUrl:"http://localhost:8000/v1"},
   litellm: {label:"LiteLLM Gateway", protocol:"openai", auth:"bearer", baseUrl:"http://localhost:4000"},
-  deepseek: {label:"DeepSeek", protocol:"openai", auth:"bearer", baseUrl:"https://api.deepseek.com/v1"},
+  deepseek: {label:"DeepSeek", protocol:"openai", auth:"bearer", baseUrl:"https://api.deepseek.com"},
   dashscope: {label:"Qwen / DashScope", protocol:"openai", auth:"bearer", baseUrl:"https://dashscope.aliyuncs.com/compatible-mode/v1"},
   openrouter: {label:"OpenRouter", protocol:"openai", auth:"bearer", baseUrl:"https://openrouter.ai/api/v1"},
   azure: {label:"Azure OpenAI", protocol:"openai", auth:"api-key", baseUrl:""},
@@ -18,6 +19,74 @@ export const protocolPurposes = {
   anthropic:["chat"], gemini:["chat","embedding"],
 };
 export const purposeLabels = {chat:"Chat model", embedding:"Embedding model", rerank:"Reranking model"};
+
+const modelPresets = {
+  siliconflow: {
+    chat: [["deepseek-ai/DeepSeek-V4-Flash", "DeepSeek V4 Flash"]],
+    embedding: [["BAAI/bge-large-zh-v1.5", "BGE Large (zh)"], ["Qwen/Qwen3-Embedding-0.6B", "Qwen3 Embedding 0.6B"]],
+    rerank: [["BAAI/bge-reranker-v2-m3", "BGE Reranker v2 M3"], ["Qwen/Qwen3-Reranker-0.6B", "Qwen3 Reranker 0.6B"]],
+  },
+  deepseek: {chat: [["deepseek-flash", "Flash"], ["deepseek-v4-pro", "Pro"]]},
+  openai: {
+    chat: [["gpt-4.1-mini", "GPT-4.1 mini"], ["gpt-4.1", "GPT-4.1"]],
+    embedding: [["text-embedding-3-small", "Text Embedding 3 Small"], ["text-embedding-3-large", "Text Embedding 3 Large"]],
+  },
+};
+
+function officialProvider(connection) {
+  return Object.keys(modelPresets).find(id => {
+    const preset = providerPresets[id];
+    const base = connection.baseUrl.replace(/\/+$/, "");
+    return connection.auth === preset.auth && connection.protocol === preset.protocol &&
+      (base === preset.baseUrl || (id === "deepseek" && base === preset.baseUrl + "/v1"));
+  });
+}
+
+export function supportedPurposes(connection) {
+  const presets = modelPresets[officialProvider(connection)];
+  return presets ? Object.keys(presets) : protocolPurposes[connection.protocol] || [];
+}
+
+export function modelSources(config) {
+  function source(connection, key) {
+    const provider = officialProvider(connection);
+    const choices = {};
+    for (const purpose of supportedPurposes(connection)) {
+      const saved = config.models.filter(model => model.connectionId === connection.id && model.purpose === purpose);
+      const presets = (modelPresets[provider]?.[purpose] || []).map(([modelName, label]) => ({modelName, label}));
+      choices[purpose] = [...saved, ...presets.filter(p => !saved.some(m => m.modelName === p.modelName))];
+    }
+    return {key, connection, provider, choices};
+  }
+  const sources = config.connections.map(connection => source(connection, connection.id));
+  for (const provider of Object.keys(modelPresets)) {
+    if (sources.some(item => item.provider === provider)) continue;
+    const {label:name, baseUrl, protocol, auth} = providerPresets[provider];
+    sources.push(source({provider, name, baseUrl, protocol, auth}, "new-" + provider));
+  }
+  sources.push(source({...providerPresets.custom, provider:"custom", name:""}, "new-custom"));
+  return sources;
+}
+
+export function selectedModel(config, purpose) {
+  const id = purpose === "chat" ? config.chatModelId : config.retrieval?.[purpose + "ModelId"];
+  return config.models.find(model => model.id === id && model.purpose === purpose);
+}
+
+// A missing purpose keeps its current default. A null selection explicitly clears it.
+export function applyModelSetup(config, connection, selected) {
+  let models = config.models;
+  let chatModelId = config.chatModelId;
+  const retrieval = {...defaultRetrieval, ...config.retrieval};
+  for (const [purpose, model] of Object.entries(selected)) {
+    if (model) models = upsertRecord(models, model);
+    const id = model?.id || null;
+    if (purpose === "chat") chatModelId = id;
+    else retrieval[purpose + "ModelId"] = id;
+  }
+  if (!retrieval.embeddingModelId) retrieval.enabled = false;
+  return {...config, connections:upsertRecord(config.connections, connection), models, chatModelId, retrieval};
+}
 
 export const defaultRetrieval = {
   enabled:false, embeddingModelId:null, rerankModelId:null, mode:"vector",

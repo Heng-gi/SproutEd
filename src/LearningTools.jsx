@@ -1,6 +1,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {ChevronRight, FileText, MessageCircle, Upload} from "lucide-react";
 import {useLanguage} from "./language";
+import {PageHeading} from "./PageHeading";
 import {uid} from "./data";
 import {exerciseFileTypes, readExerciseFile} from "./exerciseFiles";
 import {parseExerciseText} from "./exerciseText";
@@ -100,7 +101,7 @@ export function ReadingTree({docs, chats, docId, chatId, selectionVersion, openD
     </li>;
   }
 
-  return <section className="reading-tree" ref={tree} aria-label={t("Course materials")}>
+  return <section id="reading-tree" className="reading-tree" ref={tree} aria-label={t("Course materials")}>
     <strong ref={heading}>{t("Course materials")}</strong>
     <ul>{docs.map(doc => entry({
       id: doc.id, label: doc.name, parents: [], kind: "document", icon: FileText, seen: new Set(),
@@ -157,7 +158,7 @@ export function ExerciseImport({onSave}) {
     const setId = uid();
     const setName = title.trim();
     onSave(parsed.map(question => ({
-      ...question, id:uid(), setId, setName, source:source || setName,
+      ...question, id:uid(), setId, setName, source:source || setName, sourceType:source ? "import" : "manual",
       title:question.prompt, topic:setName, kind:"Written response", options:null, answer:null,
     })));
   }
@@ -186,8 +187,8 @@ export function ExerciseImport({onSave}) {
   </form>;
 }
 
-export function PracticeLibrary({course,questions,history,start,add,tab,setTab,saved,toggleSaved}) {
-  const {t,display}=useLanguage();
+export function PracticeLibrary({questions,history,start,add,tab,setTab,saved,toggleSaved}) {
+  const {t}=useLanguage();
   const sets=new Map();
   for(const q of questions){const key=q.setId||"examples";if(!sets.has(key)) sets.set(key,[]);sets.get(key).push(q);}
   const selected=["History","Mistakes","My question bank"].includes(tab)?tab:"Practice";
@@ -195,9 +196,13 @@ export function PracticeLibrary({course,questions,history,start,add,tab,setTab,s
     return <div className="question-row" key={q.id}><button className="question-link" onClick={()=>start([q])}>{t(q.prompt)}</button>
       <button aria-pressed={saved.includes(q.id)} onClick={()=>toggleSaved(q.id)}>{t(saved.includes(q.id)?"Saved":"Save question")}</button></div>;
   }
-  const wrong=questions.filter(q=>history.some(h=>h.results.some(r=>r.id===q.id && r.score===0)));
-  return <div className="page"><div className="page-heading"><div><div className="eyebrow">{display(course,"name")}</div><h1>{t("Class exercises")}</h1></div>
-    {(questions.length>0 || history.length>0) && <button className="btn primary" onClick={add}>{t("Add exercises")}</button>}</div>
+  const latest=new Map();
+  for(const session of history) for(const r of [...session.results].reverse()) {
+    if(r.score!=null && !latest.has(r.id)) latest.set(r.id,r.score);
+  }
+  const wrong=questions.filter(q=>latest.get(q.id)===0);
+  return <div className="page"><PageHeading title={t("Class exercises")}>
+    {(questions.length>0 || history.length>0) && <button className="btn primary" onClick={add}>{t("Add exercises")}</button>}</PageHeading>
     {questions.length===0&&!history.length ? <div className="empty"><h2>{t("No exercises in this course yet")}</h2><p>{t("Upload exercise material or enter your first question.")}</p>
     <button className="btn primary" onClick={add}>{t("Upload or enter exercises")}</button></div> : <>
     <div className="tabs">{["Practice","History","Mistakes","My question bank"].map(key=><button key={key} aria-pressed={selected===key} className={selected===key?"active":""} onClick={()=>setTab(key)}>{t(key)}</button>)}</div>

@@ -1,22 +1,17 @@
 import React, {useState} from "react";
 import {useLanguage} from "./language";
-import {validateRetrieval} from "./modelSettings";
+import {defaultRetrieval, validateRetrieval} from "./modelSettings";
 
-export function RetrievalSettings({config, updateConfig, openModels}) {
+export function RetrievalSettings({config, updateConfig}) {
   const {t} = useLanguage();
-  const [draft, setDraft] = useState(config.retrieval);
+  const [edits, setEdits] = useState({});
   const [status, setStatus] = useState(null);
-  const embedding = config.models.filter(model => model.purpose === "embedding");
-  const changed = JSON.stringify(draft) !== JSON.stringify(config.retrieval);
+  const saved = {...defaultRetrieval, ...config.retrieval};
+  const draft = {...saved, ...edits};
+  const changed = Object.keys(edits).some(key => draft[key] !== saved[key]);
   function set(key, value) {
-    setDraft(previous => ({...previous,[key]:value}));
+    setEdits(previous => ({...previous,[key]:value}));
     setStatus(null);
-  }
-
-  function options(purpose) {
-    return config.models.filter(model => model.purpose === purpose).map(model => <option key={model.id} value={model.id}>
-      {model.label} · {config.connections.find(item => item.id === model.connectionId)?.name}
-    </option>);
   }
 
   function numeric(key, title, description, min, max, step = 1) {
@@ -31,7 +26,7 @@ export function RetrievalSettings({config, updateConfig, openModels}) {
     try {
       const retrieval = validateRetrieval(config, draft);
       updateConfig(previous => ({...previous, retrieval}));
-      setDraft(retrieval);
+      setEdits({});
       setStatus({label:"Retrieval settings saved"});
     } catch (error) {
       setStatus({label:error.message, failed:true});
@@ -39,24 +34,11 @@ export function RetrievalSettings({config, updateConfig, openModels}) {
   }}>
     <label className="setting-row ai-toggle">
       <span><strong>{t("Enable RAG")}</strong><small>{t("Use course document passages as context for answers.")}</small></span>
-      <input type="checkbox" role="switch" aria-label={t("Enable RAG")} checked={draft.enabled} onChange={event => set("enabled",event.target.checked)}/>
+      <input type="checkbox" role="switch" aria-label={t("Enable RAG")} disabled={!saved.embeddingModelId}
+        checked={Boolean(saved.embeddingModelId && draft.enabled)} onChange={event => set("enabled",event.target.checked)}/>
     </label>
     <p className="ai-notice">{t("The policy is saved here. Document indexing and retrieval must be connected on the backend.")}</p>
-    <div className="ai-fields">
-      <label>{t("Embedding model")}
-        <select value={draft.embeddingModelId || ""} onChange={event => set("embeddingModelId",event.target.value || null)} required={draft.enabled}>
-          <option value="">{t("Select an embedding model")}</option>{options("embedding")}
-        </select>
-        <small>{t("Existing indexes must be rebuilt when the embedding model changes.")}</small>
-      </label>
-      <label>{t("Reranking model")}
-        <select value={draft.rerankModelId || ""} onChange={event => set("rerankModelId",event.target.value || null)}>
-          <option value="">{t("No reranking")}</option>{options("rerank")}
-        </select>
-      </label>
-    </div>
-    {!embedding.length && <button className="setting-button" type="button" onClick={openModels}>{t("Add an embedding model")}</button>}
-    <h3 className="ai-subheading">{t("Retrieval parameters")}</h3>
+    {!saved.embeddingModelId && <p>{t("Choose an embedding model in quick setup first.")}</p>}
     <div className="ai-fields">
       <label className="ai-wide">{t("Retrieval mode")}
         <select value={draft.mode} onChange={event => set("mode",event.target.value)}>
@@ -70,7 +52,7 @@ export function RetrievalSettings({config, updateConfig, openModels}) {
     </div>
     {status && <p role={status.failed ? "alert" : "status"}>{t(status.label)}</p>}
     <div className="ai-actions">
-      {changed && <button type="button" className="btn" onClick={() => {setDraft(config.retrieval);setStatus(null);}}>{t("Cancel changes")}</button>}
+      {changed && <button type="button" className="btn" onClick={() => {setEdits({});setStatus(null);}}>{t("Cancel changes")}</button>}
       <button className="btn primary" disabled={!changed}>{t("Save retrieval settings")}</button>
     </div>
   </form>;
