@@ -59,8 +59,10 @@ export function modelSources(config) {
     return {key, connection, provider, choices};
   }
   const sources = config.connections.map(connection => source(connection, connection.id));
-  for (const provider of Object.keys(modelPresets)) {
-    if (sources.some(item => item.provider === provider)) continue;
+  for (const provider of Object.keys(providerPresets)) {
+    if (provider === "custom" || sources.some(item => {
+      return (Object.hasOwn(modelPresets, provider) ? item.provider : item.connection.provider) === provider;
+    })) continue;
     const {label:name, baseUrl, protocol, auth} = providerPresets[provider];
     sources.push(source({provider, name, baseUrl, protocol, auth}, "new-" + provider));
   }
@@ -89,9 +91,10 @@ export function applyModelSetup(config, connection, selected) {
 }
 
 export const defaultRetrieval = {
-  enabled:false, embeddingModelId:null, rerankModelId:null, mode:"vector",
+  enabled:false, embeddingModelId:null, rerankModelId:null, mode:"keyword",
   topK:50, topN:5, minScore:0.25, vectorWeight:0.7,
 };
+export const retrievalMode = value => value === "hybrid" ? "hybrid" : "keyword";
 export const emptyAI = {connections:[], models:[], chatModelId:null, retrieval:defaultRetrieval};
 
 export function normalizeBaseUrl(value) {
@@ -102,6 +105,20 @@ export function normalizeBaseUrl(value) {
     throw new Error("Use a base URL without credentials, query parameters or fragments.");
   }
   return url.origin + url.pathname.replace(/\/+$/, "");
+}
+
+export function normalizeCustomModelBaseUrl(value) {
+  const text = value.trim();
+  if (!text) throw new Error("Enter a valid HTTP or HTTPS base URL.");
+  const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(text);
+  const base = normalizeBaseUrl(hasScheme ? text : "https://" + text);
+  const url = new URL(base);
+  const localName = /^(?:localhost\.?|.+\.local\.?)$/i.test(url.hostname);
+  const localIPv4 = /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+(?:\.\d+)*$/.test(url.hostname);
+  const localIPv6 = /^\[(?:::1|f[cd][\da-f]{2}:.*)\]$/i.test(url.hostname);
+  if (!hasScheme && (localName || localIPv4 || localIPv6)) url.protocol = "http:";
+  const path = url.pathname.replace(/\/+$/, "");
+  return url.origin + (path ? path.replace(/\/(?:chat\/completions|embeddings|rerank|models)$/i, "") : "/v1");
 }
 
 export function upsertRecord(records, entry) {
@@ -143,7 +160,7 @@ export function validateRetrieval(config, draft) {
     enabled: draft.enabled,
     embeddingModelId: available(draft.embeddingModelId,"embedding") ? draft.embeddingModelId : null,
     rerankModelId: available(draft.rerankModelId,"rerank") ? draft.rerankModelId : null,
-    mode: draft.mode === "hybrid" ? "hybrid" : "vector",
+    mode: retrievalMode(draft.mode),
     topK, topN, minScore:number(draft.minScore, 0, 1), vectorWeight:number(draft.vectorWeight, 0, 1),
   };
 }

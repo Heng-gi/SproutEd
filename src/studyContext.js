@@ -1,6 +1,15 @@
 import {uid} from "./data.js";
 
-export const documentFileTypes = ".pdf,.ppt,.pptx,.docx,.txt,.md";
+export const imageFileExtensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
+export const documentFileTypes = [".pdf", ".ppt", ".pptx", ".doc", ".docx", ".txt", ".md", ".markdown",
+  ...imageFileExtensions.map(ext => "." + ext)].join(",");
+export const documentType = name => name.slice(name.lastIndexOf(".") + 1).toUpperCase();
+export const supportedDocument = name => name.includes(".") && documentFileTypes.split(",").includes("." + documentType(name).toLowerCase());
+export const isImageDocument = type => imageFileExtensions.includes(type?.toLowerCase());
+export const documentMime = type => type === "PDF" ? "application/pdf" :
+  isImageDocument(type) ? "image/" + (type === "JPG" ? "jpeg" : type.toLowerCase()) : "application/octet-stream";
+export const isOfficeDocument = type => ["PPT", "PPTX", "DOC", "DOCX"].includes(type);
+export const isPagedDocument = type => type === "PDF" || isOfficeDocument(type);
 export const knowledgeKey = value => value.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 
 export function excerpt(text, limit) {
@@ -91,9 +100,9 @@ async function documentStorage(id, file) {
   });
   try {
     return await new Promise((resolve, reject) => {
-      const transaction = database.transaction("files", file ? "readwrite" : "readonly");
+      const transaction = database.transaction("files", file === undefined ? "readonly" : "readwrite");
       const store = transaction.objectStore("files");
-      const request = file ? store.put(file, id) : store.get(id);
+      const request = file === null ? store.delete(id) : file ? store.put(file, id) : store.get(id);
       transaction.oncomplete = () => resolve(request.result);
       transaction.onabort = () => reject(transaction.error);
     });
@@ -104,3 +113,4 @@ async function documentStorage(id, file) {
 
 export const loadDocumentFile = id => documentStorage(id);
 export const saveDocumentFile = (id, file) => documentStorage(id, file);
+export const deleteDocumentFile = id => documentStorage(id, null);

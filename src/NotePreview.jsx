@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from "react";
 import {SquarePen} from "lucide-react";
 import {useLanguage} from "./language";
+import {workspaceZoom} from "./theme";
 
 export function NotePreview({marks}) {
   const {t} = useLanguage();
@@ -28,10 +29,12 @@ export function NotePreview({marks}) {
       if (!lines.length) return;
       timer = setTimeout(() => {
         if (!mark.isConnected || window.getSelection()?.toString().trim()) return;
-        const width = Math.min(268, innerWidth - 20);
-        const above = rect.top > 154;
-        show({lines, style:{width, left:Math.max(10, Math.min(rect.left, innerWidth - width - 10)),
-          ...(above ? {bottom:innerHeight - rect.top + 5} : {top:rect.bottom + 5})}});
+        const zoom = workspaceZoom();
+        const viewportWidth = innerWidth / zoom;
+        const width = Math.min(268, viewportWidth - 20);
+        const top = rect.top / zoom;
+        show({lines, style:{width, left:Math.max(10, Math.min(rect.left / zoom, viewportWidth - width - 10)),
+          ...(top > 154 ? {bottom:innerHeight / zoom - top + 5} : {top:rect.bottom / zoom + 5})}});
       }, event.type === "focusin" ? 0 : 220);
     }
     function leave(event) {

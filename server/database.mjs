@@ -212,3 +212,50 @@ export async function writeChanges(conn, user, before, after) {
   for (const [table, match] of pendingSoft)
     await conn.execute("UPDATE " + table + " SET deleted_at=UTC_TIMESTAMP(3) WHERE " + match.clause, match.values);
 }
+
+const purgeReferences = {
+  course_id:"courses", folder_id:"folders", parent_folder_id:"folders",
+  document_id:"documents", source_document_id:"documents", last_document_id:"documents",
+  chunk_id:"document_chunks", last_chunk_id:"document_chunks",
+  conversation_id:"conversations", parent_id:"conversations", last_conversation_id:"conversations",
+  message_id:"messages", parent_message_id:"messages", source_message_id:"messages",
+  highlight_id:"highlights", note_id:"notes",
+  knowledge_id:"knowledge_points", source_knowledge_id:"knowledge_points", target_knowledge_id:"knowledge_points",
+  question_id:"questions", source_id:"question_sources", answer_id:"question_answers",
+  collection_id:"question_collections", session_id:"practice_sessions", latest_attempt_id:"question_attempts",
+};
+
+export async function writePurge(conn, user, tables, before, after) {
+  const idOf = (table, row) => JSON.stringify(keys[table].split(" ").map(key => row[key]));
+  const removed = Object.fromEntries(tableNames.map(table => [
+    table, new Set([...before[table].keys()].filter(id => !after[table].has(id))),
+  ]));
+  // Old tombstones can still reference a record even when the workspace no longer shows them.
+  let changed;
+  do {
+    changed = false;
+    for (const table of tableNames) for (const row of tables[table]) {
+      const id = idOf(table, row);
+      if (removed[table].has(id) || after[table].has(id)) continue;
+      if (Object.entries(purgeReferences).some(([column, parent]) => removed[parent].has(JSON.stringify([row[column]])))) {
+        removed[table].add(id);
+        changed = true;
+      }
+    }
+  } while (changed);
+
+  // Update surviving quotes, attachments, practice sources and recent pointers before deleting targets.
+  for (const table of tableNames) for (const [id,row] of after[table]) {
+    const previous = before[table].get(id);
+    if (!isDeepStrictEqual(row, previous)) await writeRow(conn, user, table, row, previous);
+  }
+  for (const row of tables.messages) if (row.parent_message_id && removed.messages.has(idOf("messages", row))) {
+    const match = where("messages", user, row);
+    await conn.execute("UPDATE messages SET parent_message_id=NULL WHERE " + match.clause, match.values);
+  }
+  for (const table of [...tableNames].reverse()) for (const row of tables[table]) {
+    if (!removed[table].has(idOf(table, row))) continue;
+    const match = where(table, user, row);
+    await conn.execute("DELETE FROM " + table + " WHERE " + match.clause, match.values);
+  }
+}

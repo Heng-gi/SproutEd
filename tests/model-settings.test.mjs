@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {applyModelSetup, emptyAI, modelSources, providerPresets, removeModels, selectedModel, validateRetrieval} from "../src/modelSettings.js";
+import {applyModelSetup, emptyAI, modelSources, normalizeCustomModelBaseUrl, providerPresets, removeModels, selectedModel, validateRetrieval} from "../src/modelSettings.js";
 import {invokeModel, listServiceModels, modelRequest} from "../src/modelApi.js";
 import {readingSize} from "../src/theme.js";
 
@@ -85,6 +85,25 @@ test("custom setup uses the selected endpoint and distinguishes rejected credent
       return true;
     });
   }
+});
+
+test("custom setup accepts a domain, provider base path, or complete chat endpoint", () => {
+  const addresses = [
+    ["gateway.example.test", "https://gateway.example.test/v1"],
+    ["https://gateway.example.test/", "https://gateway.example.test/v1"],
+    ["https://gateway.example.test/api/v1/chat/completions/", "https://gateway.example.test/api/v1"],
+    ["https://gateway.example.test/compatible-mode/v1", "https://gateway.example.test/compatible-mode/v1"],
+    ["https://gateway.example.test/chat/completions", "https://gateway.example.test"],
+    ["localhost:8000", "http://localhost:8000/v1"],
+    ["192.168.1.20:1234", "http://192.168.1.20:1234/v1"],
+  ];
+  for (const [address, baseUrl] of addresses) {
+    const connection = {...providerPresets.custom, baseUrl:normalizeCustomModelBaseUrl(address)};
+    assert.equal(connection.baseUrl, baseUrl);
+    assert.equal(modelRequest(connection, chat, "test-key", message).url, baseUrl + "/chat/completions");
+  }
+  assert.throws(() => normalizeCustomModelBaseUrl("https://gateway.example.test/v1?key=hidden"), /credentials/);
+  assert.throws(() => normalizeCustomModelBaseUrl("ftp://gateway.example.test/v1"), /base URL/);
 });
 
 test("existing text size settings map to the three reading sizes", () => {

@@ -66,7 +66,7 @@ export function modelRequest(connection, model, secret, input) {
   return {url:base + path, headers, body};
 }
 
-function unpack(protocol, purpose, data) {
+function unpack(protocol, purpose, data, batchSize) {
   const join = blocks => Array.isArray(blocks) ? blocks.map(block => block?.text || "").join("") : "";
   if (purpose === "chat") {
     const text = protocol === "ollama" ? data?.message?.content :
@@ -76,15 +76,28 @@ function unpack(protocol, purpose, data) {
     if (typeof text === "string" && text.trim()) return text.trim();
   }
   if (purpose === "embedding") {
+    if (batchSize) {
+      const vectors = protocol === "ollama" ? data?.embeddings :
+        Array.isArray(data?.data) && data.data.length === batchSize &&
+          data.data.every(row => Number.isInteger(row?.index) && row.index >= 0 && row.index < batchSize) &&
+          new Set(data.data.map(row => row.index)).size === batchSize
+          ? [...data.data].sort((a, b) => a.index - b.index).map(row => row.embedding) : null;
+      if (Array.isArray(vectors) && vectors.length === batchSize && vectors.every(validVector)) return vectors;
+      throw new Error("The API returned an unexpected or empty result.");
+    }
     const vector = protocol === "ollama" ? data?.embeddings?.[0] :
       protocol === "gemini" ? data?.embedding?.values : data?.data?.[0]?.embedding;
-    if (Array.isArray(vector) && vector.length && vector.every(Number.isFinite)) return vector;
+    if (validVector(vector)) return vector;
   }
   if (purpose === "rerank" && Array.isArray(data?.results) && data.results.length &&
       data.results.every(row => Number.isInteger(row?.index) && row.index >= 0 && Number.isFinite(row.relevance_score ?? row.score))) {
     return data.results;
   }
   throw new Error("The API returned an unexpected or empty result.");
+}
+
+function validVector(vector) {
+  return Array.isArray(vector) && vector.length && vector.every(Number.isFinite);
 }
 
 async function fetchModelJSON(url, options, connection, {signal, fetcher = fetch} = {}) {
@@ -110,7 +123,7 @@ async function fetchModelJSON(url, options, connection, {signal, fetcher = fetch
 export async function invokeModel(connection, model, secret, input, options) {
   const {url, headers, body} = modelRequest(connection, model, secret, input);
   const data = await fetchModelJSON(url, {method:"POST", headers, body:JSON.stringify(body)}, connection, options);
-  return unpack(connection.protocol, model.purpose, data);
+  return unpack(connection.protocol, model.purpose, data, model.purpose === "embedding" && Array.isArray(input) ? input.length : 0);
 }
 
 function catalogPurpose(text) {
@@ -146,20 +159,22 @@ export class ModelHTTPError extends Error {
     super("The API rejected the request (HTTP {status}).");
     this.status = status;
     this.values = {status, host:new URL(connection.baseUrl).host};
+    if (status === 400 || status === 422) this.message = "The API could not accept this request (HTTP {status}). Check that the model ID supports this type of request.";
     if (status === 401) this.message = connection.auth === "none"
-      ? "{host} requires an API key (401). Edit this connection and enable authentication."
+      ? "{host} requires an API key (401). Enter a key issued by this service."
       : "{host} rejected the API key (401). Use a key issued by this service and check the authentication method.";
     if (status === 403) this.message = "{host} denied access (403). Check your key’s permissions for this service.";
     if (status === 404) this.message = "The API or model was not found (HTTP {status}). Check the base URL and model ID.";
+    if (status === 429) this.message = "The provider rate limit or quota was reached (429). Check your usage and try again.";
   }
 }
 
-export function testModel(connection, model, secret, signal) {
+export function testModel(connection, model, secret, signal, fetcher) {
   let input;
   switch (model.purpose) {
     case "chat": input = [{role:"user",content:"Reply with the single word OK."}]; break;
     case "embedding": input = "Connectivity test."; break;
     default: input = {query:"What is a thread?", documents:["A thread is a unit of execution.","This is a recipe."]};
   }
-  return invokeModel(connection, model, secret, input, {signal});
+  return invokeModel(connection, model, secret, input, {signal, fetcher});
 }

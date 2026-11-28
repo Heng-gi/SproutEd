@@ -1,3 +1,5 @@
+import {purgeItems} from "./itemRecovery.js";
+
 const collections = ["courses", "documents", "chats", "knowledge", "highlights", "exercises", "practice"];
 const maps = ["folderNames", "drafts", "summaries", "lastOpened", "settings"];
 const equal = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -44,7 +46,9 @@ export function applyWorkspaceChanges(state, changes) {
   for (const change of changes) {
     if (!change || typeof change !== "object") throw new Error("工作区变更无效");
     const { group, id } = change;
-    if (group === "questions") {
+    if (group === "purge" && changes.length === 1) {
+      purgeItems(state, change.entries);
+    } else if (group === "questions") {
       if (!Array.isArray(change.value) || !change.value.every(goodKey)) throw new Error("收藏记录无效");
       state.questions = change.value;
     } else if (maps.includes(group) && goodKey(id)) {

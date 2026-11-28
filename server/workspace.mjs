@@ -240,14 +240,14 @@ export function workspace(t, preferences) {
     collections = by(t.question_collections, "collection_id");
   const qk = grouped(t.question_knowledge, "question_id"),
     kp = mapById(s.knowledge);
-  for (const q of t.questions.filter(inCourse)) {
+  for (const q of t.questions) {
     const id = q.question_id;
     const a = answer(id).find((a) => a.answer_id === derived("answer", id)) || answer(id)[0];
     const src = source(id).find((r) => r.source_id === derived("question-source", id)) || source(id)[0];
     const sets = memberships(id)
       .map((m) => collections.get(m.collection_id))
       .filter(Boolean);
-    if (sets.some((c) => c.description === "saved")) s.questions.push(id);
+    if (inCourse(q) && sets.some((c) => c.description === "saved")) s.questions.push(id);
     const set = sets.find((c) => c.description?.startsWith("set/"));
     const knowledgeIds = qk(id).map((k) => k.knowledge_id);
     const question = {
@@ -268,6 +268,7 @@ export function workspace(t, preferences) {
       topic: kp.get(knowledgeIds[0])?.name || set?.name || "",
       createdAt: millis(q.created_at),
       updatedAt: millis(q.updated_at),
+      ...(!inCourse(q) && {removedAt:millis(q.deleted_at)}),
       ...(src?.document_id && { sourceDocumentId: src.document_id, sourcePage: src.page_number }),
     };
     s.exercises.push(question);

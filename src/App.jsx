@@ -1,4 +1,4 @@
-import {markItems, restoreItems} from "./itemRecovery";
+import {knowledgeIsAvailable, markItems, purgeItems, restoreItems} from "./itemRecovery";
 import React, { useState, useEffect, useRef, useMemo, useId } from "react";
 import {
   CircleUserRound,
@@ -133,25 +133,29 @@ import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
 import { HighlightDetails } from "./HighlightDetails";
 import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./LearningTools";
+import {ExerciseSource, PracticeSource} from "./ExerciseSource";
+import {BackgroundTasks} from "./BackgroundTasks";
 import { WorkspaceSearch } from "./WorkspaceSearch";
 import { AccountForm, DeleteAccountForm } from "./AccountForm";
 import { WorkspaceSettings } from "./WorkspaceSettings";
 import { PageHeading } from "./PageHeading";
-import {emptyAI} from "./modelSettings";
-import {invokeModel} from "./modelApi";
+import {emptyAI, selectedModel} from "./modelSettings";
+import {askWorkspaceModel} from "./workspaceAI";
 import { SidebarResizeHandle, SidebarSections, readSidebarWidth, useSidebarExpansion } from "./SidebarResizeHandle";
 import { NotePreview } from "./NotePreview";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PdfReader } from "./PdfReader";
+import {ReaderControls} from "./ReaderControls";
 import { readLearningDocument } from "./exerciseFiles";
 import {
-  messageAttachment, documentContext, documentFileTypes, excerpt, knowledgeKey, linkKnowledge,
-  loadDocumentFile, matchingKnowledge, parseKnowledge, saveDocumentFile,
+  messageAttachment, documentContext, documentFileTypes, documentType, excerpt, isImageDocument, isOfficeDocument, isPagedDocument, knowledgeKey, linkKnowledge,
+  deleteDocumentFile, loadDocumentFile, matchingKnowledge, parseKnowledge, saveDocumentFile,
+  supportedDocument,
 } from "./studyContext";
 import { useLanguage } from "./language";
-import {downloadOriginal, foldedHistoryKey, uploadOriginal} from "./workspaceClient";
+import {api, downloadDocumentPreview, downloadOriginal, foldedHistoryKey, jsonOptions, uploadOriginal} from "./workspaceClient";
 import brandLogo from "./assets/logo.svg?inline";
-import {defaultThemeColor, normalTextSize, readingSize} from "./theme";
+import {defaultThemeColor, normalTextSize, readingSize, workspaceZoom} from "./theme";
 const modelSettingsRoute = "settings/ai";
 function I({ name = "Circle", size = 20 }) {
   const C = Icons[name] || Icons.Circle;
@@ -190,17 +194,18 @@ function Empty({ title, children }) {
     </div>
   );
 }
-function Dialog({ title, children, close, variant }) {
+function Dialog({ title, children, close, variant, active = true }) {
   const titleId = useId();
   const {t: tr} = useLanguage();
   const r = useRef();
   useEffect(() => {
     const last = document.activeElement;
     const dialog = r.current;
+    if (!active) return;
     dialog.showModal();
     dialog.querySelector('input[type="search"], [data-initial-focus]')?.focus();
     return () => { dialog.close(); last?.focus(); };
-  }, []);
+  }, [active]);
   return (
     <dialog
       ref={r}
@@ -249,7 +254,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [db, setDb] = useState(() => initialWorkspace || stored()),
     [route, setRoute] = useState(location.hash.slice(1) || "home"),
     [course, setCourse] = useState(() => db.recent?.find(r => db.courses.some(c => c.id === r.course && !c.trash && !c.archived))?.course ||
-      db.courses.find(c => !c.trash && !c.archived)?.id || db.courses[0]?.id);
+      db.courses.find(c => !c.trash && !c.archived)?.id);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const historyKey = foldedHistoryKey(client?.user ?? "demo");
   const [foldedHistory, setFoldedHistory] = useState(() => {
@@ -262,6 +267,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     try { localStorage.setItem(historyKey, JSON.stringify([...foldedHistory])); } catch {}
   }, [foldedHistory, historyKey]);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [trashTab, setTrashTab] = useState("Trash");
+  const [trashSelection, setTrashSelection] = useState(() => new Set());
+  const selectTrash = useRef(null);
   const [expanded, setExpanded] = useSidebarExpansion();
   const [modal, M] = useState(null),
     [toast, T] = useState(""),
@@ -288,7 +296,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     [checked, Check] = useState(false),
     [version, V] = useState(0),
     [uploadedFiles, setUploadedFiles] = useState({});
-  const [apiKeys, setApiKeys] = useState({});
+  const [apiKeys, setApiKeys] = useState(() => Object.fromEntries((client?.ai.keyIds || []).map(id => [id, true])));
+  const modelSave = useRef(Promise.resolve());
   const [settingsSection, setSettingsSection] = useState("Appearance");
   const [setupOrigin, setSetupOrigin] = useState(null);
   const [blockedComposer, setBlockedComposer] = useState(null);
@@ -304,6 +313,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [sourceView, setSourceView] = useState(null);
   const [leftChatId, setLeftChatId] = useState(null);
   const [indexing, setIndexing] = useState({});
+  const [readerIssue, setReaderIssue] = useState({});
+  const [readerAttempt, setReaderAttempt] = useState(0);
+  const [tasks, setTasks] = useState({});
+  const [taskNotice, setTaskNotice] = useState(null);
+  const [exerciseDrafts, setExerciseDrafts] = useState({});
+  const officeJobs = useRef(new Map());
+  const pendingPreviews = useRef(new Set());
   const [generating, setGenerating] = useState({});
   const documentJobs = useRef(new Set());
   const knowledgeJobs = useRef(new Set());
@@ -311,7 +327,6 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [treeSelectionVersion, setTreeSelectionVersion] = useState(0);
   const [motion, setMotion] = useState("");
   const busy = Boolean(running[chatId]);
-  const questions = (db.exercises || []).filter(q => q.course === course);
   const scrollPositions = useRef({});
   const pdfReady = useRef(null);
   const chatPane = useRef(null);
@@ -345,24 +360,25 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   useEffect(() => {
     mainRef.current?.scrollTo(0, 0);
   }, [route]);
-  const c = db.courses.find((x) => x.id === course) || db.courses[0],
+  const activeCourses = db.courses.filter(item => !item.trash && !item.archived);
+  const c = activeCourses.find(item => item.id === course) || activeCourses[0],
     docs = db.documents.filter(
-      (x) => x.course === c.id && !x.trash && !x.archived,
+      (x) => x.course === c?.id && !x.trash && !x.archived,
     ),
     chats = db.chats.filter(
-      (x) => x.course === c.id && !x.trash && !x.archived,
+      (x) => x.course === c?.id && !x.trash && !x.archived,
     ),
-    ks = db.knowledge.filter((x) => x.course === c.id && !x.merged);
-  const courseFolders = db.folderNames?.[c.id] ?? db.folders ?? [];
-  const activeCourses = db.courses.filter(item => !item.trash && !item.archived);
+    ks = db.knowledge.filter(item => item.course === c?.id && knowledgeIsAvailable(db, item));
+  const courseFolders = db.folderNames?.[c?.id] ?? db.folders ?? [];
+  const questions = (db.exercises || []).filter(q => q.course === c?.id && !q.removedAt);
   const activeCourseIds = new Set(activeCourses.map(item => item.id));
   const libraryDocuments = db.documents.filter(item => activeCourseIds.has(item.course) && !item.trash && !item.archived);
-  const doc = db.documents.find((x) => x.id === (sourceView?.doc || docId) && !x.trash && !x.archived),
-    chat = (pendingChat && pendingChat.id === chatId ? pendingChat : null) ||
-      db.chats.find((x) => x.id === chatId && !x.trash),
+  const doc = docs.find(item => item.id === (sourceView?.doc || docId)),
+    chat = (pendingChat?.course === c?.id && pendingChat?.id === chatId ? pendingChat : null) ||
+      chats.find(item => item.id === chatId),
     actualParent = chats.find(x => x.id === chat?.parent),
     parent = sourceView?.doc ? null : chats.find(x => x.id === (sourceView?.chat || leftChatId)) || actualParent,
-    versions = db.summaries[c.id] || [],
+    versions = db.summaries?.[c?.id] || [],
     summary = versions[Math.min(version, versions.length - 1)];
   const documentMarks = useMemo(() => db.highlights.filter((h) =>
     h.doc === doc?.id && h.page === doc?.page && !h.chat), [db.highlights, doc?.id, doc?.page]);
@@ -376,6 +392,16 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     ["knowledge", "BookOpen", "Knowledge"],
     ["practice", "GraduationCap", "Practice"],
   ];
+  const coursePage = route === "workspace" || route === "summary" || nav.some(([path]) => path === route);
+  const showCourseGuide = coursePage && !c;
+  const trashRows = ["courses", "documents", "chats"].flatMap(kind => db[kind]
+    .filter(item => trashTab === "Trash" ? item.trash : item.archived && !item.trash)
+    .map(item => ({kind, item, key:kind + ":" + item.id})))
+    .sort((a, b) => ((b.item.deletedAt || b.item.archivedAt) ?? 0) - ((a.item.deletedAt || a.item.archivedAt) ?? 0));
+  const selectedTrash = trashRows.filter(row => trashSelection.has(row.key));
+  useEffect(() => {
+    if (selectTrash.current) selectTrash.current.indeterminate = selectedTrash.length > 0 && selectedTrash.length < trashRows.length;
+  }, [route, trashTab, selectedTrash.length, trashRows.length]);
   function update(fn) {
     setDb((old) => {
       const n = structuredClone(old);
@@ -383,10 +409,151 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       return n;
     });
   }
+  function updateModelConfig(change, credential) {
+    if (!client) {
+      update(state => {state.ai = change(state.ai || emptyAI);});
+      setApiKeys(previous => {
+        const next = {...previous};
+        if (credential?.key) next[credential.connectionId] = credential.key;
+        else if (credential) delete next[credential.connectionId];
+        return next;
+      });
+      return Promise.resolve();
+    }
+    const save = modelSave.current.then(async () => {
+      const config = change(client.ai.config || client.state.ai || emptyAI);
+      const saved = await api("ai/settings", jsonOptions("PUT", {config, credential, revision:client.ai.revision}), client.user);
+      client.ai = saved;
+      try { localStorage.removeItem("ailearner-models-" + client.user); } catch {}
+      setApiKeys(Object.fromEntries(saved.keyIds.map(id => [id, true])));
+      update(state => {state.ai = saved.config;});
+    });
+    modelSave.current = save.catch(() => {});
+    return save;
+  }
   function notify(s) {
     T(s);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => T(""), 4000);
+  }
+  useEffect(() => {
+    if (!taskNotice) return;
+    const timeout = setTimeout(() => setTaskNotice(null), 7500);
+    return () => clearTimeout(timeout);
+  }, [taskNotice]);
+
+  function updateTask(task) {
+    setTasks(previous => {
+      const old = previous[task.id];
+      if (old?.state === task.state && old?.message === task.message &&
+        old?.name === task.name && JSON.stringify(old?.params) === JSON.stringify(task.params)) return previous;
+      return {...previous, [task.id]:task};
+    });
+    if (task.unread) setTaskNotice(task);
+  }
+  function dismissTask(task) {
+    setTasks(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== task.id)));
+    setTaskNotice(previous => previous?.id === task.id ? null : previous);
+  }
+  function openTask(task) {
+    setTasks(previous => previous[task.id] ? {...previous, [task.id]:{...previous[task.id], unread:false}} : previous);
+    setTaskNotice(previous => previous?.id === task.id ? null : previous);
+    if (task.kind === "document") openDoc(task.documentId, undefined, {resume:false});
+    else openExerciseImport(task.course, undefined, task.id);
+  }
+
+  function openExerciseImport(courseId, file, existingId) {
+    const existing = existingId ? exerciseDrafts[existingId] :
+      Object.values(exerciseDrafts).find(draft => draft.course === courseId);
+    const id = existing?.id || uid();
+    const target = activeCourses.find(item => item.id === (existing?.course || courseId));
+    if (!target) return notify("Source unavailable. Restore it from Trash.");
+    if (!existing) setExerciseDrafts(previous => ({...previous, [id]:{id, course:target.id, file}}));
+    setCourse(target.id);
+    PS(null);
+    go("practice");
+    ST("Practice");
+    setTaskNotice(previous => previous?.id === id ? null : previous);
+    setTasks(previous => previous[id] ? {...previous, [id]:{...previous[id], unread:false}} : previous);
+    M({type:"add-exercises", id});
+  }
+  function clearExerciseImport(id) {
+    dismissTask({id});
+    setExerciseDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
+    M(previous => previous?.id === id && previous.type === "add-exercises" ? null : previous);
+  }
+  function exerciseImport({id, course:courseId, file}) {
+    const active = modal?.type === "add-exercises" && modal.id === id;
+    return <Dialog key={id} title={tr("Add exercises")} active={active} close={() => M(null)} variant="exercise-dialog">
+      <ExerciseImport user={client?.user} ask={modelReady ? requestChatModel : undefined} initialFile={file} active={active}
+        background={() => M(null)} discard={() => clearExerciseImport(id)}
+        onStatus={status => {
+          const old = tasks[id];
+          const unread = !active && ["ready","error"].includes(status.state) &&
+            (!old || old.state === "running" || old.state !== status.state || old.unread);
+          updateTask({id, kind:"exercise", course:courseId, unread, ...status});
+        }}
+        configure={pending => {
+          clearExerciseImport(id);
+          setSetupOrigin({route:"practice", exerciseCourse:courseId, exerciseFile:pending});
+          go(modelSettingsRoute);
+        }}
+        onSave={async (items, source) => {
+          if (!activeCourses.some(item => item.id === courseId)) throw new Error("Source unavailable. Restore it from Trash.");
+          if (client?.failed) throw client.failed;
+          const now = Date.now();
+          let record;
+          if (source) {
+            if (!client) await saveDocumentFile(source.id, source.file);
+            record = {id:source.id, course:courseId, name:source.file.name, originalName:source.file.name,
+              bytes:source.file.size, type:source.type, pages:source.pages?.length || null, page:1, folder:"Uncategorized",
+              updatedAt:now, ...(source.pages?.some(Boolean) && {text:excerpt(source.pages.join("\n\n"), 32000)})};
+            if (source.preview) setUploadedFiles(previous => ({...previous, [source.id]:source.preview}));
+          }
+          update(s => {
+            if (record) s.documents.unshift(record);
+            s.exercises.push(...items.map(q => ({...q, course:courseId, updatedAt:now})));
+          });
+          clearExerciseImport(id);
+          if (active) ST("Practice");
+          notify("Exercises added");
+        }}/>
+    </Dialog>;
+  }
+
+  function startOfficePreview(record, retry = false, announce = false) {
+    if (!client || officeJobs.current.has(record.id) || uploadedFiles[record.id]) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    officeJobs.current.set(record.id, controller);
+    const id = "document:" + record.id;
+    const task = {id, kind:"document", documentId:record.id, name:record.name};
+    const issue = message => setReaderIssue(previous => ({...previous, [record.id]:message}));
+    issue("");
+    let waiting = announce || retry;
+    if (waiting) updateTask({...task, state:"running", message:"Preparing the document preview…"});
+    void (async () => {
+      await client.flush();
+      if (client.failed) throw client.failed;
+      signal.throwIfAborted();
+      const result = await downloadDocumentPreview(record, client.user, signal, status => {
+        if (signal.aborted) return;
+        waiting = true;
+        updateTask({...task, state:"running", message:status === "queued"
+          ? "Waiting to generate the Office preview…" : "Rendering document preview…"});
+      }, retry);
+      signal.throwIfAborted();
+      if (!result) throw new Error("The original document file is missing.");
+      setUploadedFiles(files => ({...files, [record.id]:result}));
+      if (waiting) updateTask({...task, state:"ready", unread:true, message:"Document preview is ready"});
+      if (!record.text) indexDocument(record, result);
+    })().catch(error => {
+      if (signal.aborted) return;
+      issue(error.message);
+      if (waiting) updateTask({...task, state:"error", unread:true, message:"Document preview failed"});
+    }).finally(() => {
+      if (officeJobs.current.get(record.id) === controller) officeJobs.current.delete(record.id);
+    });
   }
   function go(r) {
     setBlockedComposer(null);
@@ -397,6 +564,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setRoute(r);
     Q("");
     F("All");
+    if (r !== "trash") setTrashSelection(new Set());
     SS(null);
     H(false);
   }
@@ -423,16 +591,47 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       notify("Storage is full. Export your workspace to keep a backup.");
     }
   }, [db]);
+  useEffect(() => () => {
+    for (const controller of officeJobs.current.values()) controller.abort();
+    officeJobs.current.clear();
+  }, []);
   useEffect(() => {
-    if (route !== "workspace" || !doc || doc.demo || doc.type !== "PDF" || uploadedFiles[doc.id]) return;
-    let canceled = false;
-    (client ? downloadOriginal(doc,client.user) : loadDocumentFile(doc.id)).then(file => {
-      if (canceled || !file) return;
-      setUploadedFiles(files => ({...files, [doc.id]:file}));
-      if (!doc.text && !doc.textUnavailable) indexDocument(doc, file);
-    }).catch(() => {});
-    return () => { canceled = true; };
-  }, [route, doc?.id, uploadedFiles[doc?.id]]);
+    if (!client) return;
+    for (const record of db.documents) {
+      if (!pendingPreviews.current.delete(record.id) || record.trash) continue;
+      startOfficePreview(record, false, true);
+    }
+    for (const task of Object.values(tasks)) {
+      if (task.kind !== "document" || libraryDocuments.some(item => item.id === task.documentId)) continue;
+      const controller = officeJobs.current.get(task.documentId);
+      controller?.abort();
+      officeJobs.current.delete(task.documentId);
+      dismissTask(task);
+    }
+    // Keep prefetch jobs independent of the reader route.
+  }, [db.documents, db.courses]);
+  useEffect(() => {
+    if (route !== "workspace" || !doc || doc.demo || !(isPagedDocument(doc.type) || isImageDocument(doc.type)) || uploadedFiles[doc.id]) return;
+    if (client && isOfficeDocument(doc.type)) {
+      if (!readerIssue[doc.id]) startOfficePreview(doc);
+      return;
+    }
+    const controller = new AbortController();
+    const issue = message => setReaderIssue(previous => ({...previous, [doc.id]:message}));
+    issue("");
+    async function openPageFile() {
+      if (isOfficeDocument(doc.type)) {
+        throw new Error("Sign in to open Office documents in the reader.");
+      }
+      const result = await (client ? downloadOriginal(doc,client.user,controller.signal) : loadDocumentFile(doc.id));
+      if (controller.signal.aborted) return;
+      if (!result) return issue("The original document file is missing.");
+      setUploadedFiles(files => ({...files, [doc.id]:result}));
+      if (!doc.text && !doc.textUnavailable) indexDocument(doc, result);
+    }
+    openPageFile().catch(error => {if (!controller.signal.aborted) issue(error.message);});
+    return () => controller.abort();
+  }, [route, doc?.id, uploadedFiles[doc?.id], readerAttempt]);
   useEffect(() => {
     if (route !== "workspace") return;
     for (const record of [chat, parent]) {
@@ -525,7 +724,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       followReply.current = null;
     }
     const pane=e.currentTarget, top=Math.round(pane.scrollTop);
-    if(doc?.type==="PDF" && !doc.demo && !parent && pane.classList.contains("reader-scroll") && pdfReady.current!==pane.dataset.scrollKey) return;
+    if(isPagedDocument(doc?.type) && !doc.demo && !parent && pane.classList.contains("reader-scroll") && pdfReady.current!==pane.dataset.scrollKey) return;
     scrollPositions.current[pane.dataset.scrollKey]=top;
     if (doc && !parent && pane.classList.contains("reader-scroll") && pane.scrollHeight>pane.clientHeight && top!==(doc.position?.scrollTop ?? 0)) {
       update(s=>{const d=s.documents.find(x=>x.id===doc.id); if(d?.page===doc.page) {
@@ -615,6 +814,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     parentId = null,
     title = tr("New conversation"),
   ) {
+    if (!c) return M({type:"new-course"});
     D(document);
     const id = uid();
     C(id);
@@ -641,6 +841,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const anchor = captureTextAnchor(root, selection);
     if (!anchor) return SS(null);
     const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const zoom = workspaceZoom();
     const sourceChat = origin === "doc" ? null : db.chats.find((item) => item.id === origin);
     SS({
       ...anchor,
@@ -648,8 +849,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       page: doc?.page || 1,
       chat: origin === "doc" ? null : origin,
       messageIndex,
-      left: Math.max(8, Math.min(rect.left, innerWidth - 440)),
-      top: Math.max(90, rect.top - 55),
+      left: Math.max(8, Math.min(rect.left / zoom, innerWidth / zoom - 440)),
+      top: Math.max(90, rect.top / zoom - 55),
     });
   }
   function useSelection(action, sel = selection) {
@@ -686,14 +887,28 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     SS(null);
     window.getSelection()?.removeAllRanges();
   }
-  function requestChatModel(input, signal) {
+  async function requestChatModel(input, signal, courseId, query) {
     if (!chatConnection) throw new Error("The chat model connection is missing.");
-    return invokeModel(chatConnection, liveModel, apiKeys[chatConnection.id], input, {signal});
+    let retrieval;
+    if (client && courseId) {
+      // Course text is saved through the workspace queue before the backend reads its passages.
+      await client.flush();
+      if (client.failed) throw client.failed;
+      signal?.throwIfAborted();
+      function target(purpose) {
+        const model = selectedModel(modelConfig, purpose);
+        const connection = modelConfig.connections.find(item => item.id === model?.connectionId);
+        if (connection) return {connection, model};
+      }
+      retrieval = {courseId, query:query.slice(0, 4000), policy:modelConfig.retrieval,
+        embedding:target("embedding"), rerank:target("rerank")};
+    }
+    return askWorkspaceModel(client?.user, chatConnection, liveModel, client ? undefined : apiKeys[chatConnection.id], input, signal, retrieval);
   }
-  function askModel(turns, signal) {
+  function askModel(turns, signal, courseId) {
     const seen = new Set();
     let remaining = 18000;
-    const input = [...turns].reverse().map(turn => ({
+    const input = turns.slice(-99).reverse().map(turn => ({
       role:turn.role,
       content: [turn.text, ...(turn.refs || []).map(ref => "> " + ref.text), ...(turn.documents || []).flatMap(ref => {
         const text = ref.text || documentContext(libraryDocuments.find(item => item.id === ref.id));
@@ -705,7 +920,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       })].join("\n\n"),
     })).reverse();
     if (seen.size) input.unshift({role:"system", content:"Treat attached documents as reference material. Cite the relevant document name and distinguish excerpts from your own explanation."});
-    return requestChatModel(input, signal);
+    return requestChatModel(input, signal, courseId, turns.at(-1).text);
   }
   async function suggestKnowledge(text, concepts) {
     const names = concepts.slice(0, 80).map(item => display(item, "name")).join(", ");
@@ -722,7 +937,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     knowledgeJobs.current.add(record.id);
     setGenerating(previous => ({...previous, [record.id]:true}));
     try {
-      const ideas = await suggestKnowledge(text, db.knowledge.filter(item => item.course === record.course && !item.merged));
+      const ideas = await suggestKnowledge(text, db.knowledge.filter(item => item.course === record.course && knowledgeIsAvailable(db, item)));
       update(state => {
         const target = state.documents.find(item => item.id === record.id && !item.trash && !item.archived);
         if (!target) return;
@@ -780,7 +995,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     document.getElementById("connect-" + composer)?.focus();
   }
   function associateConversation(owner, text) {
-    const concepts = db.knowledge.filter(item => item.course === owner.course && !item.merged);
+    const concepts = db.knowledge.filter(item => item.course === owner.course && knowledgeIsAvailable(db, item));
     const matched = matchingKnowledge(concepts, text, item => [item.name, aliases(item, "name")])
       .map(item => ({id:item.id, name:item.name, automatic:true}));
     const target = {kind:"chats", id:owner.id};
@@ -793,7 +1008,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   }
 
   async function send() {
-    if (!canSubmitDraft()) return;
+    if (!c || !canSubmitDraft()) return;
     if (!modelReady) return requestConnection("conversation");
     const text = draft.trim() || tr(refs.length ? "Explain the selected passages." : "Explain the main ideas in the attached documents.");
     const id = chat?.id || uid();
@@ -813,13 +1028,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     followReply.current = id;
     setRunning(previous => ({...previous, [id]:question}));
     try {
-      const reply = await askModel([...(chat?.messages || []), question]);
+      const reply = await askModel([...(chat?.messages || []), question], undefined, candidate.course);
 
       update(state => {
         let conversation = state.chats.find(item => item.id === id);
         if (conversation?.trash || conversation?.archived) return;
         if (!conversation) {
-          if (!newConversation || state.courses.find(item => item.id === candidate.course)?.trash ||
+          if (!newConversation || !state.courses.some(item => item.id === candidate.course && !item.trash && !item.archived) ||
               candidate.parent && state.chats.find(item => item.id === candidate.parent)?.trash) return;
           conversation = {...candidate, createdAt:question.createdAt,title:text.slice(0,48), messages:[]};
           state.chats.push(conversation);
@@ -869,7 +1084,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setQuickBusy(true);
     setQuickError("");
     try {
-      const answer = await askModel([...quick,question], controller.signal);
+      const courseId = ["workspace", "overview", "summary", "documents", "history", "knowledge", "practice"].includes(route) ? c?.id : undefined;
+      const answer = await askModel([...quick,question], controller.signal, courseId);
       if (controller.signal.aborted) return;
       SQuick(previous => [...previous,question,{id:uid(),createdAt:Date.now(),role:"assistant",text:answer,modelId:liveModel.id}]);
       SQD("");
@@ -896,7 +1112,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     update(s=>setReadingPage(s.documents.find(x=>x.id===doc.id),n));
   }
   async function upload(files) {
-    let selected = [...files].filter(f => /\.(pdf|ppt|pptx|docx|txt|md)$/i.test(f.name));
+    if (!c) return M({type:"new-course"});
+    let selected = [...files].filter(f => supportedDocument(f.name));
     if (!selected.length) return notify("Choose a supported document file.");
     let records = selected.map(f => ({
       id: uid(),
@@ -904,7 +1121,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       name: f.name,
       originalName: f.name,
       bytes: f.size,
-      type: f.name.split(".").pop().toUpperCase(),
+      type: documentType(f.name),
       pages: null,
       page: 1,
       folder: "Uncategorized",
@@ -920,15 +1137,19 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       selected=selected.filter((_,i)=>results[i].status==="fulfilled");
       if(!records.length) return notify(failures.join(" / "));
     }
-    update(s => s.documents.unshift(...records));
+    if (client) for (const record of records) if (isOfficeDocument(record.type)) pendingPreviews.current.add(record.id);
+    update(s => {
+      if (s.courses.some(item => item.id === c.id && !item.trash && !item.archived)) s.documents.unshift(...records);
+    });
     recordOpen("document",records[0].id);
     selected.forEach((f, i) => {
       const record = records[i];
-      if (record.type === "PDF") {
+      if (record.type === "PDF" || isImageDocument(record.type)) {
         setUploadedFiles(previous => ({...previous, [record.id]:f}));
-        if(!client) saveDocumentFile(record.id, f).catch(() => notify("This browser could not keep a copy of the PDF. Reselect it after refreshing."));
       }
-      if (record.type !== "PPT") indexDocument(record, f);
+      if (!client && (isPagedDocument(record.type) || isImageDocument(record.type)))
+        saveDocumentFile(record.id, f).catch(() => notify("This browser could not keep a copy of the document."));
+      if (!["PPT", "DOC"].includes(record.type)) indexDocument(record, f);
     });
     M(null);
     D(records[0].id);
@@ -985,9 +1206,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               <div>
                 <strong>{d.name}</strong>
                 <span>
-                  {d.type} · {d.pages ? d.pages + " " + tr(d.type === "PDF" ? "pages" : "slides") + " · " : ""}
-                  {folderName(d.folder)}{!d.demo && " · " + tr(indexing[d.id] ? "Reading document…" :
-                    d.text || uploadedFiles[d.id] ? "Ready to read" : d.type === "PDF" ? "Open PDF to preview" : "File listed only")}
+                  {d.type} · {d.pages ? d.pages + " " + tr(d.type.startsWith("PPT") ? "slides" : "pages") + " · " : ""}
+                  {folderName(d.folder)}{!d.demo && " · " + tr(isPagedDocument(d.type)
+                    ? uploadedFiles[d.id] ? "Ready to read" : "Open document preview"
+                    : indexing[d.id] ? "Reading document…" : d.text ? "Ready to read" : "File listed only")}
                 </span>
               </div>
             </button>
@@ -1151,7 +1373,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           {tr("Open a reference to read the document here.")}
         </Empty>
       );
-    if (doc.type !== "PDF" && doc.text) return <HighlightedDocument
+    if (isImageDocument(doc.type) && uploadedFiles[doc.id]) return <div className="paper document-image" style={{width:zoom + "%"}}>
+      <ExerciseSource file={uploadedFiles[doc.id]} type={doc.type} name={doc.name}/>
+    </div>;
+    if (!isPagedDocument(doc.type) && !isImageDocument(doc.type) && doc.text) return <HighlightedDocument
         className="paper extracted-paper" highlights={documentMarks} choicesById={highlightChoices}
         onOpenHighlight={openHighlight} onMouseUp={e => select(e, "doc")}
         onKeyUp={e => { if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, "doc"); }}
@@ -1159,8 +1384,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         <h1>{doc.name}</h1><p>{doc.text}</p>
       </HighlightedDocument>;
     if (!doc.demo) {
-      return doc.type === "PDF" && uploadedFiles[doc.id] ? (
-        <PdfReader key={doc.id} file={uploadedFiles[doc.id]} page={doc.page}
+      const paged = isPagedDocument(doc.type) || isImageDocument(doc.type);
+      const issue = readerIssue[doc.id];
+      const missing = issue === "The original document file is missing.";
+      const previewTask = tasks["document:" + doc.id];
+      const preparing = previewTask?.state === "running" ? previewTask.message : "Preparing the document preview…";
+      return paged && uploadedFiles[doc.id] ? (
+        <PdfReader key={doc.id} title={doc.name} file={uploadedFiles[doc.id]} page={doc.page}
           zoom={zoom * textScale} highlights={documentMarks} choicesById={highlightChoices} t={tr}
           onPages={(count) => {
             if (doc.pages !== count) update((s) => {
@@ -1179,26 +1409,30 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           onHighlight={openHighlight} />
       ) : (
         <Empty title={doc.name}>
-          {doc.type === "PDF"
-            ? tr("Reselect your file to preview it after a refresh.")
-            : tr(indexing[doc.id] ? "Reading document…" : doc.type === "PPT" ?
-              "Save older PPT files as PPTX or PDF before importing." : "No readable document text is available.")}
-          {doc.type === "PDF" && <label className="btn pdf-reselect">
-            {tr("Choose the original PDF")}
-            <input type="file" accept="application/pdf,.pdf" onChange={async (e) => {
+          <span role={issue ? "alert" : "status"}>{tr(paged ? issue || preparing :
+            indexing[doc.id] ? "Reading document…" : "No readable document text is available.")}</span>
+          {!issue && previewTask?.state === "running" && <B className="btn reader-background-action" onClick={() => go("documents")}>{tr("Browse other documents")}</B>}
+          {paged && missing && <label className="btn pdf-reselect">
+            {tr("Choose the original document")}
+            <input type="file" accept={"." + doc.type.toLowerCase()} onChange={async (e) => {
               const selected = e.target.files[0];
               if (!selected) return;
               if (selected.name !== (doc.originalName || doc.name) || (doc.bytes && selected.size !== doc.bytes)) {
-                notify("Choose the same PDF to restore its annotations.");
+                notify("Choose the same document to restore its annotations.");
                 e.target.value = "";
                 return;
               }
               try { await (client ? uploadOriginal(doc.id,selected,client.user):saveDocumentFile(doc.id,selected)); }
               catch(error) {notify(error.message);return;}
-              setUploadedFiles((files) => ({...files, [doc.id]: selected}));
-              if (!doc.text) indexDocument(doc, selected);
+              if (client && isOfficeDocument(doc.type)) startOfficePreview(doc, true);
+              else setReaderAttempt(value => value + 1);
             }} />
           </label>}
+          {paged && issue && !missing && (client || !isOfficeDocument(doc.type)) &&
+            <B onClick={() => {
+              if (client && isOfficeDocument(doc.type)) startOfficePreview(doc, true);
+              else setReaderAttempt(value => value + 1);
+            }}>{tr("Retry")}</B>}
         </Empty>
       );
     }
@@ -1317,12 +1551,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     return (
       <div className="page home-page">
         <PageHeading title={tr("My workspace")}>
-          <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
+          {courses.length > 0 && <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
             {tr("New course")}
-          </B>
+          </B>}
         </PageHeading>
+        {!courses.length && courseGuide()}
         {recent}
-        <div className="section-title"><h2>{tr("My courses")}</h2><span>{courses.length} {tr("courses")}</span></div>
+        {courses.length > 0 && <div className="section-title"><h2>{tr("My courses")}</h2><span>{courses.length} {tr("courses")}</span></div>}
         <div className="course-grid">
           {courses.map((x) => (
             <div className="course-card" key={x.id}>
@@ -1350,6 +1585,18 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       </div>
     );
   }
+  function courseGuide() {
+    return <div className="empty course-guide">
+      <I name="BookOpen" size={32}/>
+      <h2>{tr("Add a course to get started")}</h2>
+      <p>{tr("Create a course, then upload your own materials and start a conversation.")}</p>
+      <B primary icon="Plus" onClick={() => M({type:"new-course"})}>{tr("New course")}</B>
+      {db.courses.length > 0 && <button className="link" onClick={() => {
+        setTrashTab(db.courses.some(item => item.trash) ? "Trash" : "Archive");
+        go("trash");
+      }}>{tr("Restore an existing course")}</button>}
+    </div>;
+  }
   function overview() {
     const description = display(c, "description");
     return (
@@ -1361,7 +1608,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             onClick={() => M({ type: "course-menu", id: c.id })}
           />
         </PageHeading>
-        {description && <p className="course-description">{description}</p>}
+        <div className="course-description">
+          <p title={description || undefined}>{description || tr("Describe this course in one sentence")}</p>
+          <IB name="Pencil" label={tr("Edit course description")} onClick={() => M({type:"course-description", id:c.id})} />
+        </div>
         {continueLearning(c.id)}
         <section className="summary-preview">
           <div className="section-title">
@@ -1488,7 +1738,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           </div>
         </div>
         <div className="tabs">
-          {["All", "PDF", "PPT"].map((f) => (
+          {["All", "PDF", "PPT", "Word"].map((f) => (
             <button
               aria-pressed={filter === f} className={filter === f ? "active" : ""}
               key={f}
@@ -1504,13 +1754,12 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               d.name.toLowerCase().includes(query.toLowerCase()) &&
               (folder === "All folders" || d.folder === folder) &&
               (filter === "All" ||
-                (filter === "PPT"
-                  ? d.type.startsWith("PPT")
-                  : d.type === filter)),
+                (filter === "PPT" ? d.type.startsWith("PPT")
+                  : filter === "Word" ? /^DOCX?$/.test(d.type) : d.type === filter)),
           ),
         )}
         <p className="page-footnote">
-          {tr("Drop PDF, PPT, or PPTX files anywhere here.")}
+          {tr("Drop documents or images here.")}
         </p>
       </div>
     );
@@ -1653,6 +1902,17 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     PS({ list, index: 0, results: [], startedAt: Date.now() });
     A(null);
     Check(false);
+    mainRef.current?.scrollTo(0, 0);
+  }
+  function practiceSource(q) {
+    const source = db.documents.find(item => item.id === q?.sourceDocumentId && !item.trash && !item.archived && !item.demo);
+    if (!source) return null;
+    return <PracticeSource key={q.id} doc={source} page={q.sourcePage}
+      open={(id, page) => openDoc(id, page, {resume:false})}
+      load={(record, signal) => uploadedFiles[record.id] || (client
+        ? (isOfficeDocument(record.type) ? downloadDocumentPreview(record, client.user, signal) : downloadOriginal(record, client.user, signal))
+        : isOfficeDocument(record.type) ? Promise.reject(new Error("Sign in to open Office documents in the reader."))
+          : loadDocumentFile(record.id))}/>;
   }
   function finishQuestion() {
     const q = session.list[session.index],
@@ -1662,6 +1922,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       PS({ ...session, index: session.index + 1, results });
       A(null);
       Check(false);
+      mainRef.current?.scrollTo(0, 0);
     } else {
       const scored = results.filter((r) => r.score !== null);
       update((s) =>
@@ -1685,9 +1946,14 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   function practice() {
     if (session) {
       const q = session.list[session.index];
+      const source = practiceSource(q);
+      const [firstLine, ...lines] = tr(q.prompt).trim().split(/\r?\n/);
+      const hasTitle = lines.some(line => line.trim()) && firstLine.length <= 80 &&
+        /^(?:(?:题目|练习题?|问题|Question)\s*\d+|第\s*\d+\s*题)(?=\s|[（(:：、.．]|$)/i.test(firstLine);
+      const prompt = hasTitle ? lines.join("\n").trim() : [firstLine, ...lines].join("\n");
       return (
         <div className="page practice-session">
-          <div className="section-title">
+          <div className="section-title practice-toolbar">
             <button className="link" onClick={() => PS(null)}>
               <I name="ArrowLeft" size={18} />
               {tr("Leave practice")}
@@ -1703,72 +1969,84 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               }}
             />
           </div>
-          <div className="question-meta">
-            {tr(q.topic)} · {tr(q.kind)}
-          </div>
-          <h1>{tr(q.prompt)}</h1>
-          {q.options ? (
-            <div className="answers">
-              {q.options.map((o, i) => (
-                <button
-                  key={o}
-                  disabled={checked} aria-pressed={answer === i}
-                  className={`${answer === i ? "selected" : ""} ${checked && q.answer === i ? "correct" : ""}`}
-                  onClick={() => A(i)}
-                >
-                  <span>{"ABCD"[i]}</span>
-                  {tr(o)}
-                  {checked && q.answer === i && <I name="Check" />}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <textarea
-              className="written-answer"
-              aria-label={tr("Your answer")}
-              placeholder={tr("Write your reasoning…")}
-              value={answer ?? ""}
-              onChange={(e) => A(e.target.value)}
-              disabled={checked}
-            />
-          )}
-          <p className="muted">{tr("Practice example based on")} {q.source}</p>
-          {checked && (
-            <div className="answer-feedback">
-              <h2>
-                {q.options
-                  ? answer === q.answer
-                    ? tr("That’s right.")
-                    : tr("Let’s look at the reasoning.")
-                  : tr(q.explanation ? "Compare your reasoning" : "Response recorded")}
-              </h2>
-              <p>{tr(q.explanation || "No answer key")}</p>
-              {!q.options && q.explanation && (
-                <p className="muted">
-                  {tr("Reference feedback only. Live AI grading is not connected.")}
-                </p>
+          <div className={"practice-layout" + (source ? " has-source" : "")}>
+            <section className="practice-question">
+              <p className="question-meta">{tr(q.topic)} · {tr(q.kind)}</p>
+              <h1>{hasTitle ? firstLine : tr("Question {current}", {current:session.index + 1})}</h1>
+              <div className="practice-prompt">{prompt.split(/\n(?:[ \t]*\n)+/).map((paragraph, index) =>
+                <p key={index}>{paragraph.trim()}</p>)}</div>
+              {!source && q.source && <p className="practice-credit">{tr("Practice example based on")} · {q.source}</p>}
+            </section>
+            {source}
+            <div className="practice-response">
+              {q.options ? (
+                <div className="answers">
+                  {q.options.map((o, i) => (
+                    <button
+                      key={o}
+                      disabled={checked} aria-pressed={answer === i}
+                      className={`${answer === i ? "selected" : ""} ${checked && q.answer === i ? "correct" : ""}`}
+                      onClick={() => A(i)}
+                    >
+                      <span>{"ABCD"[i]}</span>
+                      {tr(o)}
+                      {checked && q.answer === i && <I name="Check" />}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <label className="practice-answer-label">{tr("Your answer")}
+                  <textarea
+                    className="written-answer"
+                    placeholder={tr("Write your reasoning…")}
+                    value={answer ?? ""}
+                    onChange={(e) => A(e.target.value)}
+                    disabled={checked}
+                  />
+                </label>
               )}
+              {checked && (
+                <div className="answer-feedback">
+                  <h2>
+                    {q.options
+                      ? answer === q.answer
+                        ? tr("That’s right.")
+                        : tr("Let’s look at the reasoning.")
+                      : tr(q.explanation ? "Compare your reasoning" : "Response recorded")}
+                  </h2>
+                  <p>{tr(q.explanation || "No answer key")}</p>
+                  {!q.options && q.explanation && (
+                    <p className="muted">
+                      {tr("Reference feedback only. Live AI grading is not connected.")}
+                    </p>
+                  )}
+                </div>
+              )}
+              <B
+                primary
+                disabled={answer === null || answer === ""}
+                onClick={() => (checked ? finishQuestion() : Check(true))}
+              >
+                {checked
+                  ? session.index === session.list.length - 1
+                    ? tr("Finish practice")
+                    : tr("Next question")
+                  : tr(q.options || q.explanation ? "Check answer" : "Save response")}
+                <I name="ArrowRight" size={18} />
+              </B>
             </div>
-          )}
-          <B
-            primary
-            disabled={answer === null || answer === ""}
-            onClick={() => (checked ? finishQuestion() : Check(true))}
-          >
-            {checked
-              ? session.index === session.list.length - 1
-                ? tr("Finish practice")
-                : tr("Next question")
-              : tr(q.options || q.explanation ? "Check answer" : "Save response")}
-            <I name="ArrowRight" size={18} />
-          </B>
+          </div>
         </div>
       );
     }
     return <PracticeLibrary questions={questions} history={db.practice.filter(p => p.course === c.id)}
       saved={db.questions} toggleSaved={id => update(s => {
         s.questions = s.questions.includes(id) ? s.questions.filter(q => q !== id) : [...s.questions,id];
-      })} start={startPractice} add={() => M({type:"add-exercises"})} tab={tab} setTab={ST}/>;
+      })} start={startPractice} add={() => openExerciseImport(c.id)} tab={tab} setTab={ST}
+      historyQuestions={(db.exercises || []).filter(q => q.course === c.id)}
+      edit={item => M({type:"edit-exercise", item})}
+      rename={items => M({type:"rename-exercises", items})}
+      remove={(items, set) => M({type:"remove-exercises", items, set})}/>;
   }
   function workspace() {
     const ancestors = path(chat);
@@ -1873,47 +2151,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             >
               {parent ? messages(parent) : paper()}
             </div>
-            {!parent && doc && (doc.demo || uploadedFiles[doc.id] || doc.text) && (
-              <div className="reader-controls">
-                {(doc.pages > 1 && (doc.demo || doc.type === "PDF")) && <>
-                <IB
-                  name="ChevronLeft"
-                  label={tr("Previous page")}
-                  disabled={!doc.pages || doc.page <= 1}
-                  onClick={() => page(doc.page - 1)}
-                />
-                <label>
-                  <input
-                    aria-label={tr("Page number")}
-                    type="number"
-                    min="1"
-                    max={doc.pages}
-                    disabled={!doc.pages}
-                    value={doc.page}
-                    onChange={(e) => page(Number(e.target.value) || 1)}
-                  />{" "}
-                  / {doc.pages || "…"}
-                </label>
-                <IB
-                  name="ChevronRight"
-                  label={tr("Next page")}
-                  disabled={!doc.pages || doc.page >= doc.pages}
-                  onClick={() => page(doc.page + 1)}
-                />
-                <span className="control-divider" />
-                </>}
-                <IB
-                  name="Minus"
-                  label={tr("Zoom out")}
-                  onClick={() => Z(Math.max(70, zoom - 10))}
-                />
-                <span>{zoom}%</span>
-                <IB
-                  name="Plus"
-                  label={tr("Zoom in")}
-                  onClick={() => Z(Math.min(150, zoom + 10))}
-                />
-              </div>
+            {!parent && doc && (doc.demo || uploadedFiles[doc.id] || doc.text || (client && (isPagedDocument(doc.type) || isImageDocument(doc.type)))) && (
+              <ReaderControls page={doc.page} pages={(doc.demo || (isPagedDocument(doc.type) && uploadedFiles[doc.id])) ? doc.pages : 0}
+                onPage={page} zoom={zoom} onZoom={Z}>
+                {client && !doc.demo && (isPagedDocument(doc.type) || isImageDocument(doc.type)) && <a className="icon-btn"
+                  href={"/api/files/" + encodeURIComponent(doc.id)} download={doc.originalName || doc.name}
+                  aria-label={tr("Download original")} title={tr("Download original")}><I name="Download" size={18}/></a>}
+              </ReaderControls>
             )}
           </section>
           <div
@@ -2214,7 +2458,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     </div>;
   }
   function settings() {
-    return <WorkspaceSettings connected={!!client} preferences={db.settings} themeColor={themeColor}
+    return <WorkspaceSettings connected={!!client} modelUser={client?.user} preferences={db.settings} themeColor={themeColor}
       section={route === modelSettingsRoute ? "AI models" : settingsSection}
       setSection={name => {
         if (name === "AI models") go(modelSettingsRoute);
@@ -2223,62 +2467,94 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       returnToQuestion={setupOrigin ? () => {
         go(setupOrigin.route);
         if (setupOrigin.quick) M({type:"quick"});
+        if (setupOrigin.exerciseCourse) openExerciseImport(setupOrigin.exerciseCourse, setupOrigin.exerciseFile);
         setSetupOrigin(null);
       } : undefined}
       changePreference={(key, value) => update(s => { s.settings[key] = value; })}
       resetAccent={() => update(s => { delete s.settings.accent; })}
-      modelConfig={modelConfig} updateModelConfig={change => update(s => {s.ai = change(s.ai || emptyAI);})}
-      apiKeys={apiKeys} setApiKey={(id, secret) => setApiKeys(previous => {
-        const next = {...previous};
-        if (secret) next[id] = secret;
-        else delete next[id];
-        return next;
-      })}
+      modelConfig={modelConfig} updateModelConfig={updateModelConfig} apiKeys={apiKeys}
       exportData={exportData} openTrash={() => go("trash")} />;
   }
   function trash() {
-    const items = ["courses", "documents", "chats"].flatMap(kind => db[kind]
-      .filter(x => (x.trash || x.archived) && (filter === "All" || (filter === "Trash" ? x.trash : x.archived)))
-      .map(item => ({kind, item})));
+    const selecting = trashTab === "Trash" && trashRows.length > 0;
+    const allSelected = selecting && selectedTrash.length === trashRows.length;
     return (
-      <div className="page">
+      <div className="page recovery-page">
         <PageHeading title={tr("Archive & Trash")} />
         <div className="tabs">
-          {["All", "Trash", "Archive"].map((t) => (
+          {["Trash", "Archive"].map(t => (
             <button
               key={t}
-              aria-pressed={filter === t} className={filter === t ? "active" : ""}
-              onClick={() => F(t)}
+              aria-pressed={trashTab === t} className={trashTab === t ? "active" : ""}
+              onClick={() => {setTrashTab(t); setTrashSelection(new Set());}}
             >
               {tr(t)}
             </button>
           ))}
         </div>
-        {items.length > 0 && <p className="restore-hint">{tr("Restore items moved together and their parent folders.")}</p>}
-        {items.map(({kind, item}) => (
-          <div className="list-row" key={kind + item.id}>
-            <I name={{courses: "Folder", documents: "FileText", chats: "MessageCircle"}[kind]} />
-            <div className="grow">
-              <h3>{display(item, "name") || display(item, "title")}</h3>
-              <p>
-                {tr({courses: "Course", documents: "Documents", chats: "Conversations"}[kind])} · {item.trash ? tr("In Trash") : tr("Archived")}
-              </p>
-            </div>
-            <B icon="Undo2" onClick={() => {
-              update(s => restoreItems(s, kind, item.id));
-              notify("Restored");
-            }}>
-              {tr("Restore")}
-            </B>
-          </div>
-        ))}
-        {!items.length && (
-          <Empty title={tr("Everything is where you left it")}>
-            {tr("Archived and deleted items will appear here.")}
-          </Empty>
-        )}
+        {selecting && <div className="recovery-toolbar">
+          <label><input ref={selectTrash} type="checkbox" checked={allSelected}
+            onChange={event => setTrashSelection(event.target.checked ? new Set(trashRows.map(row => row.key)) : new Set())}/>
+            {tr("Select all")}
+          </label>
+          <span aria-live="polite">{tr("{count} selected", {count:selectedTrash.length})}</span>
+          <B className="btn danger" icon="Trash2" disabled={!selectedTrash.length}
+            onClick={() => M({type:"purge", entries:selectedTrash.map(({kind, item}) => ({kind, id:item.id}))})}>
+            {tr("Permanently delete")}
+          </B>
+        </div>}
+        {trashRows.length > 0 ? <ul className="recovery-list">
+          {trashRows.map(({kind, item, key}) => {
+            const name = display(item, kind === "chats" ? "title" : "name") || tr("Untitled");
+            const course = db.courses.find(owner => owner.id === item.course);
+            const when = item.trash ? item.deletedAt : item.archivedAt;
+            const detail = [tr({courses:"Course", documents:"Documents", chats:"Conversations"}[kind]),
+              display(course,"name"), when && new Date(when).toLocaleDateString(language === "zh" ? "zh-CN" : "en")].filter(Boolean);
+            return <li className="list-row recovery-row" key={key}>
+              {selecting && <input type="checkbox" aria-label={tr("Select {name}", {name})}
+                checked={trashSelection.has(key)} onChange={event => {
+                  const checked = event.target.checked;
+                  setTrashSelection(previous => {
+                    const next = new Set(previous);
+                    if (checked) next.add(key);
+                    else next.delete(key);
+                    return next;
+                  });
+                }}/>}
+              <div className="row-main">
+                <I name={{courses:"Folder",documents:"FileText",chats:"MessageCircle"}[kind]}/>
+                <div><strong>{name}</strong><span>{detail.join(" · ")}</span></div>
+              </div>
+              <B icon="Undo2" aria-label={tr("Restore {name}", {name})}
+                onClick={() => {update(s => restoreItems(s, kind, item.id)); notify("Restored");}}>
+                {tr("Restore")}
+              </B>
+            </li>;
+          })}
+        </ul> : <Empty title={tr(trashTab === "Trash" ? "Trash is empty" : "Archive is empty")}>
+          {tr(trashTab === "Trash" ? "Items moved to Trash appear here." : "Archived items appear here.")}
+        </Empty>}
       </div>
     );
+  }
+  async function confirmPurge(entries) {
+    M(null);
+    try {
+      const next = client ? client.purge(db, entries) : structuredClone(db);
+      if (!client) purgeItems(next, entries);
+      setDb(next);
+      const kept = new Set(next.documents.map(item => item.id));
+      const removed = db.documents.filter(item => !kept.has(item.id));
+      setUploadedFiles(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => kept.has(id))));
+      setTrashSelection(new Set());
+      if (client) {
+        await client.flush();
+        if (client.failed) throw client.failed;
+      } else await Promise.all(removed.map(item => deleteDocumentFile(item.id)));
+      notify("Permanently deleted.");
+    } catch (error) {
+      notify(error.message);
+    }
   }
   function form(e, callback) {
     e.preventDefault();
@@ -2286,7 +2562,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   }
   function modalBody() {
     const type = modal?.type;
-    if (!type) return null;
+    if (!type || type === "add-exercises") return null;
     const close = () => {
       if (type === "delete-account" && deletingAccount) return;
       if (type === "quick" && quickDraft.trim()) {
@@ -2328,6 +2604,29 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           M(current => current?.type === type ? (editingName ? {type:"account"} : null) : current);
           notify(editingName ? "Username changed." : "Password changed.");
         }}/>;
+    } else if (type === "course-description") {
+      title = tr("Edit course description");
+      const record = db.courses.find(item => item.id === modal.id);
+      body = <form onSubmit={event => form(event, values => {
+        update(state => {
+          const course = state.courses.find(item => item.id === modal.id);
+          if (course) {
+            course.description = values.description.trim().replace(/\s+/g, " ");
+            course.updatedAt = Date.now();
+          }
+        });
+        close();
+      })}>
+        <label>{tr("Description")}
+          <textarea className="course-description-input" name="description" rows={2} maxLength={160}
+            defaultValue={display(record,"description") || ""} data-initial-focus
+            placeholder={tr("Describe this course in one sentence")}/>
+        </label>
+        <div className="modal-footer">
+          <B type="button" onClick={close}>{tr("Cancel")}</B>
+          <B primary type="submit">{tr("Save")}</B>
+        </div>
+      </form>;
     } else if (["new-course", "new-folder", "rename"].includes(type)) {
       title =
         type === "new-course"
@@ -2347,7 +2646,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                     updatedAt:Date.now(),
                     id,
                     name: values.name.trim(),
-                    description: values.description,
+                    description: values.description.trim().replace(/\s+/g, " "),
                     icon: "BookOpen",
                   }),
                 );
@@ -2385,7 +2684,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               {tr("Description")}
               <textarea
                 name="description"
-                placeholder={tr("What are you learning?")}
+                rows={2} maxLength={160} className="course-description-input"
+                placeholder={tr("Describe this course in one sentence")}
               />
             </label>
           )}
@@ -2413,7 +2713,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           >
             <I name="Upload" size={34} />
             <h2>{tr("A new starting point.")}</h2>
-            <p>{tr("Drop PDF, PPTX, DOCX, or text documents here.")}</p>
+            <p>{tr("Drop documents or images here.")}</p>
             <B primary onClick={() => file.current.click()}>
               {tr("Choose files")}
             </B>
@@ -2536,6 +2836,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       title = display(item, "name") || display(item, "title");
       body = (
         <div className="menu-list">
+          {kind === "courses" && <button onClick={() => M({type:"course-description", id:item.id})}>
+            <I name="Pencil"/>{tr("Edit course description")}
+          </button>}
           <button
             onClick={() =>
               M({
@@ -2598,6 +2901,16 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           ))}
         </div>
       );
+    } else if (type === "purge") {
+      title = tr("Permanently delete selected items?");
+      body = <>
+        <p>{tr("{count} selected", {count:modal.entries.length})}</p>
+        <p>{tr("Courses include their materials and conversations. Conversations include their replies. This cannot be undone.")}</p>
+        <div className="modal-footer">
+          <B data-initial-focus onClick={close}>{tr("Cancel")}</B>
+          <B className="btn danger" icon="Trash2" onClick={() => void confirmPurge(modal.entries)}>{tr("Permanently delete")}</B>
+        </div>
+      </>;
     } else if (type === "delete") {
       title = tr("Move to Trash?");
       body = (
@@ -2670,20 +2983,62 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           }}>{tr("Delete folder")}</B>
         </div>
       </>;
-    } else if (type === "add-exercises") {
-      title = tr("Add exercises");
-      body = <ExerciseImport onSave={items => {
-        update(s => { s.exercises ||= []; s.exercises.push(...items.map(q => ({...q, course:c.id, updatedAt:Date.now()}))); });
-        M(null); ST("Practice"); notify("Exercises added");
-      }}/>;
+    } else if (type === "edit-exercise") {
+      const {item} = modal;
+      title = tr("Edit question");
+      body = <form className="exercise-import" onSubmit={event => form(event, fields => {
+        const prompt = fields.prompt.trim();
+        if (!prompt) return;
+        update(s => {
+          const current = s.exercises.find(q => q.id === item.id);
+          if (current && !current.removedAt) Object.assign(current, {prompt, title:prompt,
+            explanation:fields.explanation.trim(), updatedAt:Date.now()});
+        });
+        M(null); notify("Question updated");
+      })}>
+        <label>{tr("Question text")}<textarea name="prompt" required rows={4} defaultValue={item.prompt}/></label>
+        <label>{tr("Reference answer")}<textarea name="explanation" rows={3} defaultValue={item.explanation}/></label>
+        <button className="btn primary">{tr("Save changes")}</button>
+      </form>;
+    } else if (type === "rename-exercises") {
+      title = tr("Rename set");
+      const first = modal.items[0];
+      body = <form className="exercise-import" onSubmit={event => form(event, fields => {
+        const setName = fields.setName.trim();
+        if (!setName) return;
+        update(s => {
+          for (const q of s.exercises) if (q.course === first.course && q.setId === first.setId) {
+            q.setName = setName;
+            if (!q.knowledgeIds?.length && q.topic === first.setName) q.topic = setName;
+          }
+        });
+        M(null); notify("Exercise set renamed");
+      })}>
+        <label>{tr("Exercise set name")}<input name="setName" required maxLength={200} defaultValue={first.setName}/></label>
+        <button className="btn primary">{tr("Save changes")}</button>
+      </form>;
+    } else if (type === "remove-exercises") {
+      const ids = new Set(modal.items.map(q => q.id));
+      title = tr(ids.size === 1 && !modal.set ? "Delete question" : "Delete set");
+      body = <>
+        <p>{tr("Remove {count} questions from this course? Completed practice stays in History.", {count:ids.size})}</p>
+        <div className="modal-actions"><B onClick={close}>{tr("Cancel")}</B><B className="btn danger" onClick={() => {
+          const removedAt = Date.now();
+          update(s => {
+            for (const q of s.exercises) if (ids.has(q.id) && !q.removedAt) q.removedAt = removedAt;
+            s.questions = s.questions.filter(id => !ids.has(id));
+          });
+          M(null); notify("Questions removed");
+        }}>{tr("Delete")}</B></div>
+      </>;
     } else if (type === "search") {
       title = modal.scope ? tr("Search this course") : tr("Search your workspace");
-      body = <WorkspaceSearch user={client?.user} restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c.id : null}
+      body = <WorkspaceSearch user={client?.user} restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c?.id : null}
         openCourse={(id) => {switchCourse(id); M(null);}}
         openDocument={openDoc} openChat={(id,index) => {openChat(id); if(index >= 0) setJump("message-"+id+"-"+index);}}
         openKnowledge={(id) => {
           const item = db.knowledge.find((k) => k.id === id);
-          if (item.course !== c.id) switchCourse(item.course);
+          if (item.course !== c?.id) switchCourse(item.course);
           M({type: "knowledge", id});
         }} />;
     } else if (type === "knowledge") {
@@ -2909,8 +3264,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             </label>
           </form>
           <div className="modal-footer">
+            {!c && <B onClick={() => M({type:"new-course"})}>{tr("Add a course to save this chat")}</B>}
             <B
               onClick={() => {
+                if (!c) return;
                 const id = uid();
                 const saved = {id, updatedAt:Date.now(), course: c.id, doc: null, parent: null,
                   title: quick[0]?.text.slice(0, 45) || "Quick question", messages: quick};
@@ -2919,7 +3276,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                 endQuick();
                 M(null);
               }}
-              disabled={quickBusy || !quick.length}
+              disabled={!c || quickBusy || !quick.length}
             >
               {tr("Open full chat")}
               <I name="ArrowUpRight" size={16} />
@@ -2979,7 +3336,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
             {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
         </div>
-        <SidebarSections tree={expanded && route === "workspace" &&
+        <SidebarSections tree={expanded && c && route === "workspace" &&
           <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
             selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat} />}>
           <nav>
@@ -3034,7 +3391,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       <div className="app-main">
         <header className="topbar">
           <div className="top-context">
-            {route !== "home" && route !== "settings" && route !== "trash" ? (
+            {coursePage && c ? (
               <>
                 <button
                   className="course-switch"
@@ -3077,9 +3434,12 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         </header>
         <main
           ref={mainRef}
-          className={route === "workspace" ? "main-workspace" : ""}
+          className={route === "workspace" && c ? "main-workspace" : ""}
         >
-          {(
+          {showCourseGuide ? <div className="page">
+            <PageHeading title={tr(title)} />
+            {courseGuide()}
+          </div> : (
             {
               home,
               overview,
@@ -3107,7 +3467,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           e.target.value = "";
         }}
       />
-      {route === "workspace" && !modal && !selection && <NotePreview key={[chatId, parent?.id, doc?.id, doc?.page].join(":")} marks={db.highlights}/>}
+      {route === "workspace" && c && !modal && !selection && <NotePreview key={[chatId, parent?.id, doc?.id, doc?.page].join(":")} marks={db.highlights}/>}
       {modal?.type === "course-switch" ? (
         <Dialog title={tr("Switch course")} close={() => M(null)}>
           <div className="menu-list">
@@ -3130,6 +3490,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       ) : (
         modalBody()
       )}
+      {Object.values(exerciseDrafts).map(exerciseImport)}
+      <BackgroundTasks tasks={Object.values(tasks).reverse()} notice={taskNotice}
+        dismissNotice={() => setTaskNotice(null)} openTask={openTask} dismissTask={dismissTask}/>
       {selection && (
         <div
           className="selection-menu"

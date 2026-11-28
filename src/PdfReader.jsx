@@ -63,7 +63,7 @@ function paintMarks(layer, highlights, choicesById, t) {
   }
 }
 
-export function PdfReader({file, page, zoom, highlights, choicesById, onPages, onReady, onSelect, onHighlight, t}) {
+export function PdfReader({file, title = file.name, page, zoom, highlights, choicesById, onPages, onReady, onSelect, onHighlight, t}) {
   const host = useRef(null), stage = useRef(null), layer = useRef(null);
   const reportPages = useRef(onPages);
   reportPages.current = onPages;
@@ -88,7 +88,7 @@ export function PdfReader({file, page, zoom, highlights, choicesById, onPages, o
       task = getDocument({data, useWorkerFetch: false, BinaryDataFactory: PdfAssets, useSystemFonts: true});
       const loaded = await task.promise;
       if (stopped) return;
-      reportPages.current(loaded.numPages);
+      reportPages.current?.(loaded.numPages);
       setPdf(loaded);
     })().catch(() => {if (!stopped) setStatus("error");});
     return () => {stopped = true; task?.destroy().catch(() => {});};
@@ -125,13 +125,13 @@ export function PdfReader({file, page, zoom, highlights, choicesById, onPages, o
     return () => {cancelled = true; canvasJob?.cancel(); textJob?.cancel();};
   }, [pdf, page, zoom, width]);
   useLayoutEffect(() => {
-    if (layer.current) paintMarks(layer.current, highlights, choicesById, t);
+    if (layer.current && highlights) paintMarks(layer.current, highlights, choicesById, t);
   }, [highlights, choicesById, render, t]);
   const selectText = (event) => {
-    if (layer.current) onSelect(event, layer.current);
+    if (layer.current) onSelect?.(event, layer.current);
   };
   return <div className="pdf-reader" ref={host}>
-    <div className="pdf-sheet" ref={stage} aria-label={file.name} tabIndex={0}
+    <div className="pdf-sheet" ref={stage} aria-label={title} tabIndex={0}
       onMouseUp={selectText} onKeyUp={(e) => {if (e.key === "Shift" || e.key.startsWith("Arrow")) selectText(e);}}
       onClick={(e) => {
         const ids = e.target.closest("mark")?.dataset.highlightIds;
@@ -141,7 +141,7 @@ export function PdfReader({file, page, zoom, highlights, choicesById, onPages, o
         const ids = e.target.closest("mark")?.dataset.highlightIds;
         if (ids && ["Enter", " "].includes(e.key)) {e.preventDefault(); onHighlight(JSON.parse(ids));}
       }} />
-    {status === "loading" && <p role="status">{t("Loading PDF…")}</p>}
+    {status === "loading" && <p role="status">{t("Loading page…")}</p>}
     {status === "error" && <p role="alert">{t("This PDF could not be opened. Check that the file is readable and unlocked.")}</p>}
     {status === "image" && <p role="status">{t("This page is an image. It has no selectable text.")}</p>}
   </div>;

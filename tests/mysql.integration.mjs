@@ -16,9 +16,28 @@ import { legacySeed } from "../src/legacyExamples.js";
 import { cleanAccountExamples } from "../server/example-cleanup.mjs";
 import { markItems, restoreItems } from "../src/itemRecovery.js";
 
-test("browser API and the 34 MySQL tables", async (t) => {
+test("browser API and the 36 MySQL tables", async (t) => {
+  const modelCalls = [];
+  const modelBase = "https://models.example.test/v1";
   const pool = await connectDatabase(),
-    handler = await createApi(pool),
+    handler = await createApi(pool, {aiOptions:{
+      fetcher:async (url, options) => {
+        assert.equal(options.redirect, "error");
+        if (options.headers.Authorization !== "Bearer fixture-model-key") return new Response(null, {status:401});
+        const route = new URL(url).pathname;
+        const body = options.body ? JSON.parse(options.body) : null;
+        modelCalls.push({route, body});
+        if (route.endsWith("/models")) return Response.json({data:[{id:"test-chat"}]});
+        if (route.endsWith("/embeddings")) {
+          const inputs = Array.isArray(body.input) ? body.input : [body.input];
+          return Response.json({data:inputs.map((text, index) => ({
+            index, embedding:text.includes("索引") || text.includes("B+ Tree") ? [1, 0] : [0, 1],
+          }))});
+        }
+        if (route.endsWith("/rerank")) return Response.json({results:body.documents.map((_, index) => ({index, relevance_score: index + 1}))});
+        return Response.json({choices:[{message:{content:"Test response"}}]});
+      },
+    }}),
     server = http.createServer(handler);
   await new Promise((ok, fail) => server.once("error", fail).listen(0, "127.0.0.1", ok));
   const base = "http://127.0.0.1:" + server.address().port + "/api/";
@@ -129,12 +148,12 @@ test("browser API and the 34 MySQL tables", async (t) => {
   });
   await t.test("schema, account isolation and restorable login", async () => {
     const [tables] = await pool.query("SHOW TABLES");
-    for (const name of ["users", ...tableNames])
+    for (const name of ["users", "rag_chunk_embeddings", "workspace_ai_settings", ...tableNames])
       assert.ok(
         tables.some((t) => Object.values(t)[0] === name),
         name,
       );
-    assert.equal(tableNames.length + 1, 34);
+    assert.equal(tableNames.length + 3, 36);
     assert.equal((await req("workspace")).status, 401);
     const good = await req("login", "POST", { username: first.username, password: first.password });
     pass(good);
@@ -142,6 +161,148 @@ test("browser API and the 34 MySQL tables", async (t) => {
     const s = (await snapshot()).state;
     assert.ok(s.chats.some((c) => c.id === "child-mpi" && c.parent === "chat-mpi"));
     assert.equal(s.exercises.length, 3);
+  });
+  await t.test("authenticated model calls, course isolation, keyword and hybrid retrieval cache", async () => {
+    const owner = await register(), outsider = await register();
+    const before = await snapshot(owner);
+    const state = structuredClone(before.state);
+    const ownCourse = state.courses[0].id;
+    state.courses.push({id:"other-course", name:"Other course", description:""});
+    state.documents.push(
+      {id:"rag-index", course:ownCourse, type:"TXT", name:"数据库索引", text:"索引使用 B+ Tree 组织记录。"},
+      {id:"rag-second", course:ownCourse, type:"TXT", name:"索引练习", text:"数据库索引可降低查询成本。"},
+      {id:"rag-archived", course:ownCourse, type:"TXT", name:"已归档索引", text:"旧索引 OLD_SECRET", archived:true},
+      {id:"rag-outside", course:"other-course", type:"TXT", name:"其他课程索引", text:"课程索引 OUTSIDE_SECRET"},
+    );
+    pass(await req("workspace", "PATCH", {version:before.version, mutation:randomUUID(),
+      changes:workspaceChanges(before.state, state)}, owner));
+
+    const connection = {id:"provider", provider:"custom", name:"Test provider", baseUrl:modelBase, protocol:"openai", auth:"bearer"};
+    const model = purpose => ({connection, key:"fixture-model-key", model:{purpose, modelName:"test-" + purpose}});
+    const chat = model("chat");
+    assert.equal((await req("ai/test", "POST", chat)).status, 401);
+    pass(await req("ai/test", "POST", {...chat, connection:{...connection, baseUrl:"https://custom-models.example.test/compatible-mode/v1"}}, owner));
+    const rejected = await req("ai/test", "POST", {...chat, key:"incorrect-test-key"}, owner);
+    assert.equal(rejected.status, 422);
+    assert.equal(rejected.result.values.status, 401);
+    assert.deepEqual((await req("ai/test", "POST", model("embedding"), owner)).result, {result:{dimensions:2}});
+    assert.deepEqual((await req("ai/models", "POST", chat, owner)).result.result.map(item => item.modelName), ["test-chat"]);
+
+    const models = ["chat", "embedding", "rerank"].map(purpose => ({
+      ...model(purpose).model, id:purpose, label:purpose, connectionId:connection.id,
+    }));
+    const config = {connections:[connection], models, chatModelId:"chat",
+      retrieval:{embeddingModelId:"embedding", rerankModelId:"rerank", mode:"hybrid"}};
+    const packet = {config, revision:0, credential:{connectionId:connection.id, key:chat.key}};
+    assert.equal((await req("ai/settings", "PUT", packet)).status, 401);
+    const saved = await req("ai/settings", "PUT", packet, owner);
+    pass(saved);
+    assert.deepEqual(saved.result.keyIds, [connection.id]);
+    assert.equal((await req("ai/settings", "PUT", packet, owner)).status, 409);
+    const [[stored]] = await pool.execute("SELECT credentials FROM workspace_ai_settings WHERE user_id=?", [owner.id]);
+    assert.match(stored.credentials.provider, /^[\w-]+\.[\w-]+\.[\w-]+$/);
+    assert.doesNotMatch(JSON.stringify(stored), /fixture-model-key/);
+    const freshLogin = await req("login", "POST", {username:owner.username, password:owner.password});
+    pass(freshLogin);
+    const restored = await snapshot({cookie:freshLogin.cookie});
+    assert.deepEqual(restored.ai, saved.result);
+    assert.deepEqual((await snapshot(outsider)).ai.keyIds, []);
+    const savedTarget = purpose => ({connection, model:model(purpose).model});
+    pass(await req("ai/test", "POST", savedTarget("chat"), {cookie:freshLogin.cookie}));
+    assert.equal((await req("ai/test", "POST", savedTarget("chat"), outsider)).status, 422);
+    assert.equal((await req("ai/test", "POST", {...savedTarget("chat"), connection:{
+      ...connection, baseUrl:"https://another.example.test/v1"}}, owner)).status, 422);
+
+    const query = "数据库索引如何工作？";
+    const runChat = (mode, who = owner, courseId = ownCourse) => req("ai/chat", "POST", {
+      ...(who === owner ? savedTarget("chat") : chat), messages:[{role:"user", content:query}],
+      retrieval:{courseId, query, policy:{mode, minScore:0.1},
+        embedding:who === owner ? savedTarget("embedding") : model("embedding"),
+        rerank:who === owner ? savedTarget("rerank") : model("rerank")},
+    }, who);
+    assert.equal((await runChat("keyword", outsider, "other-course")).status, 404);
+    modelCalls.length = 0;
+    pass(await runChat("keyword"));
+    assert.ok(!modelCalls.some(call => call.route.endsWith("/embeddings")));
+    assert.ok(modelCalls.some(call => call.route.endsWith("/rerank")));
+    const prompt = modelCalls.at(-1).body.messages.at(-1).content;
+    assert.match(prompt, /索引使用 B\+ Tree/);
+    assert.doesNotMatch(prompt, /OLD_SECRET|OUTSIDE_SECRET/);
+
+    modelCalls.length = 0;
+    pass(await runChat("hybrid"));
+    assert.equal(modelCalls.filter(call => Array.isArray(call.body?.input)).length, 1);
+    const [[{total}]] = await pool.execute("SELECT COUNT(*) total FROM rag_chunk_embeddings WHERE chunk_id LIKE ?", [owner.id + ":%"]);
+    assert.equal(total, 3);
+    modelCalls.length = 0;
+    pass(await runChat("hybrid"));
+    assert.equal(modelCalls.filter(call => Array.isArray(call.body?.input)).length, 0);
+
+    const edited = await snapshot(owner);
+    const next = structuredClone(edited.state);
+    next.documents.find(doc => doc.id === "rag-index").text = "更新后的数据库索引定义。";
+    pass(await req("workspace", "PATCH", {version:edited.version, mutation:randomUUID(),
+      changes:workspaceChanges(edited.state, next)}, owner));
+    modelCalls.length = 0;
+    pass(await runChat("hybrid"));
+    assert.deepEqual(modelCalls.find(call => Array.isArray(call.body?.input))?.body.input, ["更新后的数据库索引定义。"]);
+    await pool.execute("DELETE FROM document_chunks WHERE document_id=?", [owner.id + ":rag-index"]);
+    const [[after]] = await pool.execute("SELECT COUNT(*) total FROM rag_chunk_embeddings WHERE chunk_id LIKE ?", [owner.id + ":%"]);
+    assert.equal(after.total, total - 1);
+    assert.doesNotMatch(JSON.stringify(await snapshot(owner)), /fixture-model-key|model_fingerprint/);
+    const changed = await req("ai/settings", "PUT", {revision:saved.result.revision, config:{...config,
+      connections:[{...connection, baseUrl:"https://alternative.example.test/v1"}]}}, owner);
+    pass(changed);
+    assert.deepEqual(changed.result.keyIds, []);
+    assert.equal((await req("ai/test", "POST", savedTarget("chat"), owner)).status, 422);
+    const savedAgain = await req("ai/settings", "PUT", {...packet, revision:changed.result.revision}, owner);
+    pass(savedAgain);
+    pass(await req("account", "DELETE", {currentPassword:owner.password, confirmed:true}, owner));
+    const [[deletedSettings]] = await pool.execute("SELECT COUNT(*) total FROM workspace_ai_settings WHERE user_id=?", [owner.id]);
+    assert.equal(deletedSettings.total, 0);
+  });
+  await t.test("permanent deletion is scoped to Trash and preserves surviving quotes and courses", async () => {
+    const owner = await register(), other = await register();
+    let current = await snapshot(owner);
+    const course = current.state.courses[0].id;
+    const kept = structuredClone(current.state);
+    kept.courses.push({id:"personal", name:"Personal course"});
+    kept.documents.push({id:"own-file", course, type:"TXT", name:"Source", text:"Quote from source"});
+    kept.highlights.push({id:"own-mark", doc:"own-file", page:1, text:"Quote from source", chats:["keep-chat"], note:"My note"});
+    kept.chats.push({id:"keep-chat", course, doc:"own-file", title:"Keep this conversation", originHighlightId:"own-mark",
+      messages:[{id:"keep-message", role:"user", text:"Question", refs:[{id:"own-mark",doc:"own-file",text:"Quote from source"}],
+        documents:[{id:"own-file",name:"Source"}]}]});
+    kept.knowledge.push({id:"orphan", course, name:"Source concept", docs:["own-file"], chats:[]});
+    const patch = async (changes, who = owner, version = current.version) => req("workspace", "PATCH", {version,mutation:randomUUID(),changes}, who);
+    pass(await patch(workspaceChanges(current.state, kept)));
+    const file = path.join(dataDirectory,"files",owner.id,"own-file");
+    await mkdir(path.dirname(file),{recursive:true});
+    await writeFile(file,"Quote from source");
+    current = await snapshot(owner);
+    const purge = entries => [{group:"purge",entries}];
+    assert.equal((await patch(purge([{kind:"documents",id:"own-file"}]))).status,422);
+    const trashed = structuredClone(current.state);
+    markItems(trashed,"documents",["own-file"],"trash","trash-source",false);
+    pass(await patch(workspaceChanges(current.state, trashed)));
+    current = await snapshot(owner);
+    pass(await patch(purge([{kind:"documents",id:"own-file"}])));
+    await assert.rejects(stat(file),{code:"ENOENT"});
+    current = await snapshot(owner);
+    const chat = current.state.chats.find(item => item.id === "keep-chat");
+    assert.equal(chat.doc,null);
+    assert.equal(chat.messages[0].refs[0].text,"Quote from source");
+    assert.equal(chat.messages[0].refs[0].doc,null);
+    assert.equal(chat.messages[0].documents,undefined);
+    assert.ok(!current.state.knowledge.some(item => item.id === "orphan"));
+    const courseTrash = structuredClone(current.state);
+    markItems(courseTrash,"courses",[course,"personal"],"trash","trash-courses");
+    pass(await patch(workspaceChanges(current.state, courseTrash)));
+    current = await snapshot(owner);
+    pass(await patch(purge([{kind:"courses",id:course},{kind:"courses",id:"personal"}])));
+    assert.deepEqual((await snapshot(owner)).state.courses,[]);
+    assert.equal((await snapshot(other)).state.courses.length,1);
+    const [[result]] = await pool.execute("SELECT COUNT(*) AS total FROM courses WHERE owner_id=?",[owner.id]);
+    assert.equal(result.total,0);
   });
   await t.test("username login, current identity and password rotation across sessions", async () => {
     const who = second;
@@ -521,6 +682,29 @@ test("browser API and the 34 MySQL tables", async (t) => {
     );
     const [[again]] = await pool.execute("SELECT status FROM mistake_records WHERE user_id=?", [first.id]);
     assert.equal(again.status, "mastered");
+    const imported = {id:"imported-exercise", course:"parallel", prompt:"Compare the two rows.", explanation:"The keys differ.",
+      setId:"imported-set", setName:"Imported", source:"Worksheet.pdf", sourceDocumentId:"exercise-source", sourcePage:3};
+    pass((await change(state => {
+      state.documents.push({id:imported.sourceDocumentId, course:"parallel", type:"PDF", name:imported.source});
+      state.exercises.push(imported);
+    })).res);
+    const saved = (await snapshot()).state.exercises.find(q => q.id === imported.id);
+    assert.equal(saved.sourceDocumentId, imported.sourceDocumentId);
+    assert.equal(saved.sourcePage, 3);
+    assert.equal(saved.explanation, imported.explanation);
+    pass((await change(state => {
+      state.exercises.find(q => q.id === "q1").removedAt = Date.now();
+      state.questions = [];
+    })).res);
+    const removed = (await snapshot()).state;
+    assert.ok(removed.exercises.find(q => q.id === "q1").removedAt);
+    assert.deepEqual(removed.questions, []);
+    assert.ok(removed.practice.some(p => p.id === "session" && p.results.some(r => r.id === "q1" && r.score === 0)));
+    const uploaded = await fetch(base + "files/abandoned-draft", {method:"PUT", headers:{Cookie:first.cookie}, body:"Temporary draft"});
+    assert.equal(uploaded.status, 200);
+    pass(await req("files/abandoned-draft", "DELETE", undefined, first));
+    await assert.rejects(stat(path.join(dataDirectory, "files", first.id, "abandoned-draft")), {code:"ENOENT"});
+    assert.equal((await req("files/reading", "DELETE", undefined, first)).status, 409);
   });
   await t.test("self-deletion requires password and confirmation, erases only the owner and frees the username", async () => {
     pass((await change(s => {

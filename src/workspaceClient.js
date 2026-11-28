@@ -1,5 +1,6 @@
 import { uid } from "./uid.js";
 import { applyWorkspaceChanges, workspaceChanges } from "./workspaceChanges.js";
+import {documentMime} from "./studyContext.js";
 
 async function request(path, options, user) {
   const headers = new Headers(options.headers);
@@ -17,6 +18,7 @@ export async function api(path, options = {}, user) {
   if (!res.ok) {
     const error = new Error(data.error || "保存失败");
     error.status = res.status;
+    error.values = data.values;
     throw error;
   }
   return data;
@@ -26,16 +28,40 @@ export const jsonOptions = (method, body) => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),
 });
-export async function uploadOriginal(id, file, user) {
+export async function uploadOriginal(id, file, user, signal) {
   if (file.size > 64 * 1024 * 1024) throw new Error("单份文件最多 64 MB");
-  return api("files/" + encodeURIComponent(id), { method: "PUT", body: file }, user);
+  return api("files/" + encodeURIComponent(id), { method: "PUT", body: file, signal }, user);
 }
-export async function downloadOriginal(doc, user) {
-  const response = await request("files/" + encodeURIComponent(doc.id), {}, user);
+export const discardUpload = (id, user) => api("files/" + encodeURIComponent(id), {method:"DELETE"}, user);
+export async function downloadOriginal(doc, user, signal) {
+  const response = await request("files/" + encodeURIComponent(doc.id), {signal}, user);
   if (!response.ok) return null;
   return new File([await response.blob()], doc.originalName || doc.name, {
-    type: doc.type === "PDF" ? "application/pdf" : "",
+    type: documentMime(doc.type),
   });
+}
+export async function downloadDocumentPreview(doc, user, signal, onStatus, retry, draft = false) {
+  const path = "files/" + encodeURIComponent(doc.id) + "/preview" + (draft ? "?draftType=" + encodeURIComponent(doc.type) : "");
+  let method = retry ? "POST" : "GET";
+  while (true) {
+    const response = await request(path, {method, signal}, user);
+    if (response.status === 404) return null;
+    if (response.status === 202) {
+      const {status} = await response.json();
+      onStatus?.(status);
+      method = "GET";
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      signal.throwIfAborted();
+      continue;
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || "The document preview could not be loaded.");
+    }
+    if (!response.headers.get("content-type")?.includes("application/pdf"))
+      throw new Error("The document preview could not be loaded.");
+    return new File([await response.blob()], (doc.name || "preview") + ".pdf", {type:"application/pdf"});
+  }
 }
 
 export const foldedHistoryKey = user => "ailearner-folded-history:" + user;
@@ -56,8 +82,20 @@ export class WorkspaceClient {
     const ack = this.queue.findIndex((e) => e.mutation === snapshot.lastMutation);
     if (ack >= 0) this.queue.splice(0, ack + 1);
     this.state = snapshot.state;
-    for (const e of this.queue) applyWorkspaceChanges(this.state, e.changes);
-    this.state.ai = JSON.parse(localStorage.getItem("ailearner-models-" + user) || "null") || undefined;
+    const restored = structuredClone(this.state);
+    try {
+      for (const e of this.queue) applyWorkspaceChanges(restored, e.changes);
+      this.state = restored;
+    } catch {
+      this.failed = new Error("Another tab changed these items. Reload the workspace before trying again.");
+      this.failed.status = 409;
+      this.onStatus({message:this.failed.message, conflict:true});
+    }
+    this.ai = snapshot.ai || {config:null, revision:0, keyIds:[]};
+    this.state.ai = this.ai.config;
+    if (!this.state.ai) {
+      try { this.state.ai = JSON.parse(localStorage.getItem("ailearner-models-" + user) || "null"); } catch {}
+    }
     this.sentState = this.state;
     this.persist();
   }
@@ -71,11 +109,6 @@ export class WorkspaceClient {
   }
   enqueue(next) {
     if (this.discarded) return;
-    if (this.sentState.ai !== next.ai) {
-      try {
-        localStorage.setItem("ailearner-models-" + this.user, JSON.stringify(next.ai ?? null));
-      } catch {}
-    }
     const previous = this.sentState;
     this.sentState = next;
     const changes = workspaceChanges(this.tail ? this.tailBase : previous, next);
@@ -98,6 +131,21 @@ export class WorkspaceClient {
     }
     this.persist();
     if (!this.timer && !this.running && !this.failed) this.timer = setTimeout(() => this.flush(), 60);
+  }
+  purge(current, entries) {
+    if (this.failed) throw this.failed;
+    if (this.discarded) throw new Error("Please sign in again.");
+    this.enqueue(current);
+    const next = structuredClone(this.sentState);
+    const changes = [{group:"purge", entries}];
+    applyWorkspaceChanges(next, changes);
+    this.sentState = next;
+    this.tail = null;
+    this.tailBase = null;
+    this.queue.push({version:this.queue.length ? this.queue.at(-1).version + 1 : this.version, mutation:uid(), changes});
+    this.persist();
+    void this.flush();
+    return next;
   }
   flush() {
     clearTimeout(this.timer);

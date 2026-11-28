@@ -6,10 +6,7 @@ import workerAsset from "tesseract.js/dist/worker.min.js?url&no-inline";
 import coreAsset from "tesseract.js-core/tesseract-core-lstm.wasm.js?url&no-inline";
 import chineseModel from "@tesseract.js-data/chi_sim/4.0.0_best_int/chi_sim.traineddata.gz?url&no-inline";
 import englishModel from "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url&no-inline";
-import {organizeExerciseText} from "./exerciseText";
-
-const images = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
-export const exerciseFileTypes = [".pdf", ".pptx", ".ppt", ".docx", ".txt", ".md", ...images.map(ext => "." + ext)].join(",");
+import {documentType, isImageDocument} from "./studyContext";
 
 class ExerciseFileError extends Error {}
 
@@ -78,7 +75,7 @@ async function readPdf(file, recognize, signal, progress) {
       }
       page.cleanup();
     }
-    return pages.join("\n\n");
+    return pages;
   } finally {
     signal.removeEventListener("abort", stop);
     await task.destroy().catch(() => {});
@@ -116,7 +113,7 @@ async function readOffice(file, type, recognize, signal, progress) {
       if (!references.has(link.getAttribute("Id")) || !target || link.getAttribute("TargetMode") === "External") continue;
       const location = new URL(target, "https://slides.invalid/" + entry.name);
       const media = location.origin === "https://slides.invalid" && archive.file(location.pathname.slice(1));
-      if (media && images.includes(media.name.split(".").pop().toLowerCase())) {
+      if (media && isImageDocument(documentType(media.name))) {
         signal.throwIfAborted();
         pages.push(await recognize(await media.async("blob")));
       }
@@ -125,7 +122,7 @@ async function readOffice(file, type, recognize, signal, progress) {
   return pages.join("\n\n");
 }
 
-export async function readLearningDocument(file, signal, progress = () => {}) {
+async function readDocumentPages(file, signal, progress) {
   const type = file.name.split(".").pop().toLowerCase();
   let worker;
   let stopRecognition;
@@ -172,16 +169,14 @@ export async function readLearningDocument(file, signal, progress = () => {}) {
   }
 
   try {
-    let text;
-    if (type === "txt" || type === "md") text = await file.text();
-    else if (type === "pdf") text = await readPdf(file, recognize, signal, progress);
-    else if (type === "pptx" || type === "docx") text = await readOffice(file, type, recognize, signal, progress);
-    else if (images.includes(type)) text = await recognize(file);
-    else if (type === "ppt") throw new ExerciseFileError("Save older PPT files as PPTX or PDF before importing.");
-    else throw new ExerciseFileError("Choose a PDF, PPTX, DOCX, image, or text file.");
+    let pages;
+    if (["txt", "md", "markdown"].includes(type)) pages = [await file.text()];
+    else if (type === "pdf") pages = await readPdf(file, recognize, signal, progress);
+    else if (type === "pptx" || type === "docx") pages = [await readOffice(file, type, recognize, signal, progress)];
+    else if (isImageDocument(type)) pages = [await recognize(file)];
+    else throw new ExerciseFileError("Choose a supported document file.");
     signal.throwIfAborted();
-    if (!text.trim()) throw new ExerciseFileError("No readable text was found. Try a clearer image or paste the questions.");
-    return text.trim();
+    return pages.map(text => text.trim());
   } catch (error) {
     if (signal.aborted || error instanceof ExerciseFileError) throw error;
     throw new ExerciseFileError("This file could not be read. Try another file or paste the questions.", {cause:error});
@@ -190,6 +185,10 @@ export async function readLearningDocument(file, signal, progress = () => {}) {
   }
 }
 
-export async function readExerciseFile(file, signal, progress) {
-  return organizeExerciseText(await readLearningDocument(file, signal, progress));
+export async function readLearningDocument(file, signal, progress = () => {}) {
+  const text = (await readDocumentPages(file, signal, progress)).join("\n\n").trim();
+  if (!text) throw new ExerciseFileError("No readable text was found. Try a clearer image or paste the questions.");
+  return text;
 }
+
+export const readExercisePages = readDocumentPages;

@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { App } from "./App";
 import { useLanguage } from "./language";
 import { api, jsonOptions, WorkspaceClient, uploadOriginal, clearDeletedAccountCache } from "./workspaceClient";
-import { loadDocumentFile } from "./studyContext";
+import { isPagedDocument, loadDocumentFile } from "./studyContext";
 
 const authEventKey = "ailearner-account-change";
 function announceAccountChange(deletedUser) {
@@ -164,7 +164,7 @@ export function WorkspaceRoot() {
       announceAccountChange();
       let missing = 0;
       for (const doc of body.previousWorkspace?.documents || []) {
-        if (doc.demo || doc.type !== "PDF") continue;
+        if (doc.demo || doc.trash || !isPagedDocument(doc.type)) continue;
         try {
           const file = await loadDocumentFile(doc.id);
           if (file) await uploadOriginal(doc.id, file, id);
@@ -204,8 +204,8 @@ export function WorkspaceRoot() {
         {missingOriginals > 0 && (
           <div className="db-status" role="status">
             {label(
-              "有 " + missingOriginals + " 份旧 PDF 未找到原件，打开文档时可重新选择。",
-              missingOriginals + " imported PDFs need their original file. Open the document to reselect it.",
+              "有 " + missingOriginals + " 份导入文档缺少原件，打开文档时可重新选择。",
+              missingOriginals + " imported documents need their original file. Open the document to reselect it.",
             )}
             <button onClick={() => setMissingOriginals(0)}>{label("知道了", "Dismiss")}</button>
           </div>

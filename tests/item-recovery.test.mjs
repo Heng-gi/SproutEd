@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {markItems, restoreItems} from "../src/itemRecovery.js";
+import {knowledgeIsAvailable, markItems, purgeItems, restoreItems} from "../src/itemRecovery.js";
+
+test("knowledge follows its remaining document and conversation sources", () => {
+  const point = {id:"k", course:"c", docs:["d"], chats:["chat"]};
+  const standalone = {id:"personal", course:"c", docs:[], chats:[]};
+  const state = {
+    courses:[{id:"c"}], documents:[{id:"d",course:"c"}],
+    chats:[{id:"chat",course:"c",doc:"d",messages:[]}], highlights:[], knowledge:[point, standalone],
+  };
+  markItems(state,"documents",["d"],"trash","doc",false);
+  assert.equal(knowledgeIsAvailable(state, point),true);
+  markItems(state,"chats",["chat"],"trash","chat");
+  assert.equal(knowledgeIsAvailable(state, point),false);
+  assert.equal(knowledgeIsAvailable(state, standalone),true);
+  restoreItems(state,"documents","d");
+  assert.equal(knowledgeIsAvailable(state, point),true);
+  markItems(state,"documents",["d"],"trash","doc",false);
+  purgeItems(state,[{kind:"documents",id:"d"},{kind:"chats",id:"chat"}]);
+  assert.deepEqual(state.knowledge,[standalone]);
+});
 
 function workspace() {
   return {courses:[{id:"c"}],documents:[{id:"d",course:"c"}],chats:[

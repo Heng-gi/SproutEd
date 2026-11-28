@@ -20,14 +20,28 @@ By default show the direct parent on the left and the current follow-up on the r
 
 Keep the course overview free of the document, knowledge, and practice count strip. Use compact controls and optional advanced filters in workspace search. Settings use clear categories and aligned controls with subtle row dividers. On desktop the expanded navigation rail can be resized. Reserve the disclosure column on every tree row, distinguish document and conversation rows, and expand only one path at a time. Keep the tree collapsed when only a document is open. When opening or restoring a conversation, expand its ancestor path, highlight the current row, and scroll it into view. Let disclosure buttons browse or collapse branches until the next conversation selection. Label the selected-text action “Start a new conversation” and keep the selection as a citation in the new conversation.
 
+Make the course description editable after creation and display it as a compact, single-line gray field. Open PDF, PPT, PPTX, DOC and DOCX in the paged reader after upload. Preserve the original files and the page or slide layout for reading, and use extracted text for retrieval separately.
+
 Deleting a document folder moves its documents to Uncategorized and preserves the documents and their conversations. Confirm the move before deleting a populated folder. Give knowledge rows horizontal padding and keep imported exercises editable before saving them to the course.
 
-Keep AI connections, model definitions, and retrieval policy separate. API keys stay in page memory and outside workspace data or exports. Validate each protocol through its actual model endpoint. Indicate document-index readiness separately from saved RAG settings.
+Use the configured Chat model to match imported questions with the source answers. Retain one course original so each exercise can show its source page with images and tables. Offer editing and confirmed deletion in the practice library. Keep completed practice in History when its questions are removed.
 
-Configure chat, embeddings and reranking in one form with one service and one key. Offer named choices for supported purposes and allow custom model IDs. Keep retrieval tuning in advanced settings. When AI is disconnected, show a setup action at the composer, respond to attempted sends, and retain drafts across the setup round trip. About describes AILearner. Offer Small, Medium and Large text throughout the workspace, including the reader and conversations.
+Show document preview and exercise extraction progress in a lower-right background task control. Let users return from a completion notification. Keep extraction running when its dialog is minimized and require review before saving the set. Use the document reader's compact page and zoom controls for one-page source previews in exercises.
+
+In a practice session, set the question body as readable paragraphs and place the original document in a full-size side panel. On narrow layouts, show the source between the question and the answer field. Keep the import review preview compact.
+
+Keep AI connections, model definitions, and retrieval policy separate. Save keys encrypted on the server per account in the signed-in workspace. Keep keys out of API responses and workspace exports. In the offline prototype, keep them in page memory. Validate each protocol through its actual model endpoint. Indicate document-index readiness separately from saved RAG settings.
+
+Show default Chat, Embedding and optional Reranking models together. Configure and test each model independently, with one reusable key per service and support for different providers. Offer named model choices and custom IDs. Show document retrieval as a separate section with index readiness and an advanced disclosure for tuning. When AI is disconnected, show a setup action at the composer, respond to attempted sends, and retain drafts across the setup round trip. About describes AILearner. Offer Small, Medium and Large text throughout the workspace, including the reader and conversations.
+
+Use keyword retrieval by default and offer hybrid keyword plus vector retrieval. In the signed-in workspace, run model calls and course retrieval through the authenticated Node.js API. Let users enter public HTTPS model addresses directly and support private model addresses in local or trusted self-hosted deployments. Validate outbound connections on the server and scope retrieved passages to the active account and course.
+
+Render the workspace at 90% by default and retain browser zoom controls. For a new custom OpenAI-compatible service, show the API address, key and model ID together with a test-and-save action.
 
 In the database-backed app, register and sign in with a username. Show the current username in the sidebar and its collapsed tooltip. Open the username, password and sign-out actions from that entry. Renaming requires the current password and keeps the same workspace and active sessions.
 
-Give new accounts one clearly labelled database course with one short handout, one example conversation and one linked concept. Recent activity begins with the user’s first visit. Preserve personal edits when retiring earlier examples.
+Give new accounts one clearly labelled database course with one short handout, one example conversation and one linked concept. Recent activity begins with the user’s first visit. Preserve personal edits when retiring earlier examples. When no active courses remain, show a create-or-restore guide on course pages and leave workspace settings, recovery and temporary Quick Ask available.
+
+Use the recent-conversation row style in Archive & Trash. Let users select individual trash entries or all entries and confirm permanent deletion as a batch. Hide knowledge points when their last linked source moves to Trash, restore them with their sources, and remove them when their last linked source is permanently deleted. Keep standalone knowledge points while their course exists.
 
 Offer account deletion in the signed-in account menu alongside sign out. Show whose account will be deleted, require the current password and an explicit permanent-deletion action, and remove records and originals only for that account.

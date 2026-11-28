@@ -1,6 +1,10 @@
 // Change this one value to set the team's default theme color.
 export const defaultThemeColor = "#245cd1";
 
+export function workspaceZoom() {
+  return Number(getComputedStyle(document.documentElement).zoom) || 1;
+}
+
 export const normalTextSize = 17;
 export const textSizes = [[15, "Small"], [normalTextSize, "Medium"], [20, "Large"]];
 export function readingSize(value) {

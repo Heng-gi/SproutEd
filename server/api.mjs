@@ -5,13 +5,17 @@ import { Transform } from "node:stream";
 import { randomUUID, createHash } from "node:crypto";
 import path from "node:path";
 import { account, changePassword, changeUsername, deleteAccount, cookie, sessionUser, signingKey } from "./accounts.mjs";
-import { resumeAccountFileCleanup } from "./account-files.mjs";
+import { finishDocumentFiles, markDocumentFiles, resumeAccountFileCleanup } from "./account-files.mjs";
 import { project } from "./records.mjs";
 import { ApiError, validKey, requireValue } from "./values.mjs";
-import { dataDirectory, readTables, transaction, writeChanges } from "./database.mjs";
+import { dataDirectory, readTables, transaction, writeChanges, writePurge } from "./database.mjs";
 import { workspace } from "./workspace.mjs";
 import { applyWorkspaceChanges } from "../src/workspaceChanges.js";
 import { searchHistory } from "./history.mjs";
+import {createAI} from "./ai.mjs";
+import {createAISettings} from "./ai-settings.mjs";
+import {canUsePrivateModels} from "./model-network.mjs";
+import {officePreview, officePreviewPath, usesOfficePreview} from "./office-preview.mjs";
 
 function respond(res, status, data) {
   res.writeHead(status, {
@@ -21,13 +25,13 @@ function respond(res, status, data) {
   });
   res.end(JSON.stringify(data));
 }
-async function json(req) {
+async function json(req, limit = 16 * 1024 * 1024) {
   if (!req.headers["content-type"]?.startsWith("application/json")) throw new ApiError(415, "请求需要 JSON 格式");
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16 * 1024 * 1024) throw new ApiError(413, "工作区变更过大");
+    if (size > limit) throw new ApiError(413, "请求内容过大");
     chunks.push(chunk);
   }
   try {
@@ -43,30 +47,72 @@ function withActiveUpload(pool, identity, work) {
       "SELECT user_id FROM users WHERE user_id=? AND session_version=? FOR SHARE",
       [identity.id, identity.session_version]);
     if (!account) throw new ApiError(401, "Please sign in again.");
-    return work();
+    return work(conn);
   });
 }
-async function fileRequest(pool, req, res, identity, id) {
+function previewForDocument(pool, user, id, type, options, identity) {
+  const file = path.join(dataDirectory, "files", user, id);
+  return officePreview(file, type, work => transaction(pool, async conn => {
+    if (identity) {
+      const [[account]] = await conn.execute("SELECT user_id FROM users WHERE user_id=? AND session_version=? FOR SHARE",
+        [user, identity.session_version]);
+      if (!account) throw new ApiError(404, "The original document file is missing.");
+    }
+    const [[doc]] = await conn.execute(
+      "SELECT d.document_id FROM documents d JOIN folders f ON d.folder_id=f.folder_id JOIN courses c ON f.course_id=c.course_id WHERE d.document_id=? AND c.owner_id=? AND d.deleted_at IS NULL AND c.deleted_at IS NULL FOR SHARE",
+      [user + ":" + id, user]);
+    if (!doc && identity) {
+      const [[registered]] = await conn.execute("SELECT document_id FROM documents WHERE document_id=? FOR SHARE",
+        [user + ":" + id]);
+      if (!registered && await stat(file).then(() => true, () => false)) return work();
+    }
+    if (!doc) throw new ApiError(404, "The original document file is missing.");
+    await work();
+  }), options);
+}
+
+async function fileRequest(pool, req, res, identity, id, preview = false, draftType = null) {
   requireValue(validKey(id), "文件编号无效");
   const user = identity.id;
   const dir = path.join(dataDirectory, "files", user),
     file = path.join(dir, id);
-  if (req.method === "GET") {
-    const [[doc]] = await pool.execute(
-      "SELECT d.file_type FROM documents d JOIN folders f ON d.folder_id=f.folder_id JOIN courses c ON f.course_id=c.course_id WHERE d.document_id=? AND c.owner_id=? AND d.deleted_at IS NULL AND c.deleted_at IS NULL",
+  const findDocument = async (conn = pool) => {
+    const [[doc]] = await conn.execute(
+      "SELECT d.file_type, (d.deleted_at IS NOT NULL OR c.deleted_at IS NOT NULL) AS unavailable FROM documents d JOIN folders f ON d.folder_id=f.folder_id JOIN courses c ON f.course_id=c.course_id WHERE d.document_id=? AND c.owner_id=?",
       [user + ":" + id, user],
     );
-    if (!doc) throw new ApiError(404, "文件不存在");
-    const info = await stat(file).catch(() => null);
-    if (!info) throw new ApiError(404, "尚未保存这份文件的原件");
+    return doc;
+  };
+  if (!preview && req.method === "DELETE") {
+    await transaction(pool, async conn => {
+      const [[account]] = await conn.execute("SELECT user_id FROM users WHERE user_id=? AND session_version=? FOR UPDATE", [user, identity.session_version]);
+      if (!account) throw new ApiError(401, "Please sign in again.");
+      const [[record]] = await conn.execute("SELECT document_id FROM documents WHERE document_id=?", [user + ":" + id]);
+      if (record) throw new ApiError(409, "This file is already part of the course.");
+      await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
+      await unlink(officePreviewPath(file)).catch(error => { if (error.code !== "ENOENT") throw error; });
+    });
+    return respond(res, 200, {ok:true});
+  }
+  if (preview ? !["GET", "POST"].includes(req.method) : req.method === "POST") throw new ApiError(405, "请求方法无效");
+  if (req.method === "GET" || preview) {
+    const doc = await findDocument();
+    if (doc?.unavailable || (!doc && !(preview && usesOfficePreview(draftType) && await stat(file).then(() => true, () => false))))
+      throw new ApiError(404, "The original document file is missing.");
+    const previewResult = preview ? await previewForDocument(pool, user, id, doc?.file_type || draftType,
+      {retry:req.method === "POST"}, doc ? undefined : identity) : {file};
+    if (previewResult.status) return respond(res, 202, {status:previewResult.status});
+    const result = previewResult.file;
+    const info = await stat(result).catch(() => null);
+    if (!info) throw new ApiError(404, "The original document file is missing.");
     res.writeHead(200, {
-      "Content-Type": doc.file_type === "PDF" ? "application/pdf" : "application/octet-stream",
+      "Content-Type": preview || doc?.file_type === "PDF" ? "application/pdf" : "application/octet-stream",
       "Content-Length": info.size,
       "Content-Disposition": "attachment",
       "X-Content-Type-Options": "nosniff",
       "Cache-Control": "private, no-store",
     });
-    await pipeline(createReadStream(file), res);
+    await pipeline(createReadStream(result), res);
     return;
   }
   if (req.method !== "PUT") throw new ApiError(405, "请求方法无效");
@@ -77,9 +123,12 @@ async function fileRequest(pool, req, res, identity, id) {
   let bytes = 0;
   let handle;
   try {
-    await withActiveUpload(pool, identity, async () => {
+    const existing = await withActiveUpload(pool, identity, async conn => {
+      const [[record]] = await conn.execute("SELECT document_id,deleted_at FROM documents WHERE document_id=? AND uploader_id=?", [user + ":" + id, user]);
+      if (record?.deleted_at) throw new ApiError(409, "请先从回收站恢复文档");
       await mkdir(dir, { recursive: true, mode: 0o700 });
       handle = await open(tmp, "wx", 0o600);
+      return Boolean(record);
     });
     await pipeline(
       req,
@@ -93,7 +142,11 @@ async function fileRequest(pool, req, res, identity, id) {
       }),
       handle.createWriteStream(),
     );
-    await withActiveUpload(pool, identity, async () => {
+    await withActiveUpload(pool, identity, async conn => {
+      if (existing) {
+        const [[record]] = await conn.execute("SELECT document_id FROM documents WHERE document_id=? AND uploader_id=? AND deleted_at IS NULL", [user + ":" + id, user]);
+        if (!record) throw new ApiError(409, "文档已移除");
+      }
       try {
         await link(tmp, file);
       } catch (e) {
@@ -109,9 +162,11 @@ async function fileRequest(pool, req, res, identity, id) {
     await unlink(tmp).catch(() => {});
   }
 }
-export async function createApi(pool) {
+export async function createApi(pool, {aiOptions} = {}) {
   const key = await signingKey();
   await resumeAccountFileCleanup(pool);
+  const aiSettings = createAISettings(pool, key);
+  const runAI = createAI(pool, {...aiOptions, savedKey:aiSettings.key});
   return async function api(req, res) {
     try {
       const url = new URL(req.url, "http://localhost"),
@@ -143,6 +198,14 @@ export async function createApi(pool) {
         return respond(res, 200, { ok: true });
       }
       if (!user) throw new ApiError(401, "Please sign in again.");
+      if (route === "/api/ai/settings" && method === "PUT")
+        return respond(res, 200, await aiSettings.save(identity, await json(req, 1024 * 1024)));
+      if (method === "POST" && ["/api/ai/chat", "/api/ai/test", "/api/ai/models"].includes(route)) {
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        const input = await json(req, 1024 * 1024);
+        return respond(res, 200, await runAI(route.split("/").at(-1), user, input, controller.signal, canUsePrivateModels(req)));
+      }
       if (route === "/api/account" && method === "DELETE") {
         const result = await deleteAccount(pool, identity, await json(req));
         res.setHeader("Set-Cookie", cookie(req, null, key));
@@ -155,7 +218,8 @@ export async function createApi(pool) {
         res.setHeader("Set-Cookie", cookie(req, updated, key));
         return respond(res, 200, { ok: true });
       }
-      if (route.startsWith("/api/files/")) return await fileRequest(pool, req, res, identity, route.slice(11));
+      const fileRoute = /^\/api\/files\/([^/]+)(\/preview)?$/.exec(route);
+      if (fileRoute) return await fileRequest(pool, req, res, identity, fileRoute[1], Boolean(fileRoute[2]), url.searchParams.get("draftType"));
       if (route === "/api/history" && method === "GET")
         return respond(res, 200, { results: await searchHistory(pool, user, url.searchParams) });
       if (route === "/api/workspace" && method === "GET") {
@@ -169,12 +233,15 @@ export async function createApi(pool) {
             version: Number(u.workspace_version),
             lastMutation: u.last_mutation_id,
             state: workspace(await readTables(conn, user), u.preferences),
+            ai: await aiSettings.snapshot(conn, user),
           };
         });
         return respond(res, 200, value);
       }
       if (route === "/api/workspace" && method === "PATCH") {
         const { version, mutation, changes } = await json(req);
+        let fileCleanup;
+        let newOffice = [];
         requireValue(
           Number.isSafeInteger(version) && /^[\da-f-]{36}$/i.test(mutation || ""),
           "缺少保存版本或请求编号",
@@ -188,8 +255,11 @@ export async function createApi(pool) {
           if (u.last_mutation_id === mutation) return { version: Number(u.workspace_version) };
           if (Number(u.workspace_version) !== version)
             throw new ApiError(409, "另一窗口已保存更改，请重新载入后再试");
-          const prior = workspace(await readTables(conn, user), u.preferences),
+          const tables = await readTables(conn, user);
+          const prior = workspace(tables, u.preferences),
             now = Date.now();
+          const originalDocuments = prior.documents;
+          const originalDocumentIds = new Set(originalDocuments.map(doc => doc.id));
           const before = project(prior, user, now);
           try {
             for (const c of changes)
@@ -209,13 +279,23 @@ export async function createApi(pool) {
             if (e instanceof ApiError) throw e;
             throw new ApiError(422, "数据结构与课程设计不符");
           }
-          await writeChanges(conn, user, before, after);
+          if (changes.length === 1 && changes[0].group === "purge") {
+            await writePurge(conn, user, tables, before, after);
+            const remaining = new Set(prior.documents.map(doc => doc.id));
+            fileCleanup = await markDocumentFiles(user, mutation, originalDocuments.filter(doc => !remaining.has(doc.id)).map(doc => doc.id));
+          } else {
+            await writeChanges(conn, user, before, after);
+            newOffice = prior.documents.filter(doc => !originalDocumentIds.has(doc.id) && !doc.trash && !doc.demo && usesOfficePreview(doc.type));
+          }
           await conn.execute(
             "UPDATE users SET workspace_version=workspace_version+1,last_mutation_id=?,preferences=? WHERE user_id=?",
             [mutation, JSON.stringify(prior.settings), user],
           );
           return { version: version + 1 };
         });
+        if (fileCleanup) await finishDocumentFiles(pool, fileCleanup, user);
+        for (const doc of newOffice.slice(0, 16))
+          void previewForDocument(pool, user, doc.id, doc.type, {warm:true}).catch(() => {});
         return respond(res, 200, result);
       }
       throw new ApiError(404, "接口不存在");
@@ -244,7 +324,7 @@ export async function createApi(pool) {
       }
       if (status >= 500)
         console.error("Database request failed", req.method, req.url?.split("?")[0], e.code || e.name);
-      respond(res, status, { error: message });
+      if (!res.destroyed) respond(res, status, { error: message, ...(e.values && {values:e.values}) });
     }
   };
 }

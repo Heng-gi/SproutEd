@@ -29,12 +29,13 @@ export function projectPractice(s, user, now, add, courses, concepts, same) {
       options_json: q.options || null,
       created_at: time(q.createdAt, now),
       updated_at: time(q.updatedAt, q.createdAt ?? now),
-      deleted_at: courses.get(q.course).trash
+      deleted_at: q.removedAt ? time(q.removedAt) : courses.get(q.course).trash
         ? time(courses.get(q.course).deletedAt, courses.get(q.course).updatedAt ?? now)
         : null,
     });
     const sid = derived("question-source", q.id);
     const fromDoc = q.sourceDocumentId;
+    requireValue(q.sourcePage == null || (Number.isSafeInteger(q.sourcePage) && q.sourcePage > 0 && q.sourcePage <= 100000), "题目来源页码无效");
     if (fromDoc)
       same(
         q.course,

@@ -13,6 +13,15 @@ CREATE TABLE IF NOT EXISTS users (
   preferences JSON
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS workspace_ai_settings (
+  user_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  revision INT UNSIGNED NOT NULL,
+  configuration JSON NOT NULL,
+  credentials JSON NOT NULL,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS courses (
   course_id VARCHAR(128) BINARY PRIMARY KEY,
   owner_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -50,6 +59,20 @@ CREATE TABLE IF NOT EXISTS document_chunks (
   content MEDIUMTEXT NOT NULL, position_data JSON, created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   UNIQUE (document_id, chunk_index), UNIQUE (document_id, chunk_id),
   FOREIGN KEY (document_id) REFERENCES documents(document_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS rag_chunk_embeddings (
+  chunk_id VARCHAR(128) BINARY PRIMARY KEY,
+  model_fingerprint BINARY(32) NOT NULL,
+  content_sha256 BINARY(32) NOT NULL,
+  dimensions SMALLINT UNSIGNED NOT NULL,
+  embedding BLOB NOT NULL,
+  indexed_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  CONSTRAINT fk_rag_embedding_chunk FOREIGN KEY (chunk_id)
+    REFERENCES document_chunks(chunk_id) ON DELETE CASCADE,
+  CONSTRAINT chk_rag_embedding_size CHECK (
+    dimensions BETWEEN 1 AND 8192 AND OCTET_LENGTH(embedding) = dimensions * 4
+  )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS conversations (

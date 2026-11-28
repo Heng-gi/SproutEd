@@ -1,4 +1,5 @@
 import React, {useEffect, useId, useState} from "react";
+import {knowledgeIsAvailable} from "./itemRecovery";
 import {api} from "./workspaceClient";
 import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal, X} from "lucide-react";
 import {useLanguage} from "./language";
@@ -69,7 +70,8 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
     const items = [];
     for (const item of db[key]) {
       const course = courses.find(c => c.id === (key === "courses" ? item.id : item.course));
-      if (!course || item.trash || (!archived && item.archived) || item.merged || (scope && (course.id !== scope || key === "courses"))) continue;
+      if (!course || item.trash || (!archived && item.archived) ||
+          (key === "knowledge" && !knowledgeIsAvailable(db, item)) || (scope && (course.id !== scope || key === "courses"))) continue;
       const lastVisit = db.recent?.find(r => key === "chats" ? r.chat === item.id : key === "documents" && r.doc === item.id);
       const remoteChat=key==="chats" && searchChats;
       const hit=remoteChat && remoteReady ? remote.rows.get(item.id):null;
@@ -136,7 +138,7 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
       <label>{t("Knowledge points")}
         <select aria-label={t("Knowledge points")} value={knowledge} onChange={e=>{setKnowledge(e.target.value);if(e.target.value) setType("chats");}}>
           <option value="">{t("All")}</option>
-          {db.knowledge.filter(k=>!k.merged && courses.some(c=>c.id===k.course) && (!scope || k.course===scope)).map(k=><option key={k.id} value={k.id}>{display(k,"name")}</option>)}
+          {db.knowledge.filter(k=>knowledgeIsAvailable(db,k) && courses.some(c=>c.id===k.course) && (!scope || k.course===scope)).map(k=><option key={k.id} value={k.id}>{display(k,"name")}</option>)}
         </select>
       </label>
       <label>{t("Sort")}

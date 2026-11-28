@@ -1,4 +1,4 @@
-import React, {useState} from "react";
+import React from "react";
 import {ArrowLeft, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
 import {useLanguage} from "./language";
 import {AIModelSettings} from "./AIModelSettings";
@@ -20,9 +20,8 @@ function Row({label, detail, children}) {
   </div>;
 }
 
-export function WorkspaceSettings({connected, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, setApiKey}) {
+export function WorkspaceSettings({connected, modelUser, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys}) {
   const {t, language, toggleLanguage} = useLanguage();
-  const [advanced, setAdvanced] = useState(false);
 
   function content() {
     switch (section) {
@@ -57,8 +56,8 @@ export function WorkspaceSettings({connected, section, setSection, returnToQuest
         {returnToQuestion && <button className="setting-button setup-return" onClick={returnToQuestion}>
           <ArrowLeft size={15}/>{t("Return to study")}
         </button>}
-        <AIModelSettings config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys} setKey={setApiKey}
-          advanced={advanced} setAdvanced={setAdvanced} onReady={returnToQuestion}/>
+        <AIModelSettings user={modelUser} config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys}
+          onReady={returnToQuestion}/>
       </>;
       case "Privacy & data": return <>
         <p className="settings-note">{t(connected ? "Your course data is stored in MySQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
@@ -78,7 +77,7 @@ export function WorkspaceSettings({connected, section, setSection, returnToQuest
     <div className="settings-layout">
       <nav aria-label={t("Settings sections")}>
         {sections.map(([name, Icon]) => <button key={name} aria-current={section === name ? "page" : undefined}
-          onClick={() => {setAdvanced(false);setSection(name);}}><Icon size={17} aria-hidden="true"/>{t(name)}</button>)}
+          onClick={() => setSection(name)}><Icon size={17} aria-hidden="true"/>{t(name)}</button>)}
       </nav>
       <section className="settings-content" aria-labelledby="settings-section-title">
         <h2 id="settings-section-title">{t(section)}</h2>

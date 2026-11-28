@@ -1,5 +1,6 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {useLanguage} from "./language";
+import {workspaceZoom} from "./theme";
 
 const defaultWidth = 232;
 const widthKey = "ailearner-sidebar-width";
@@ -53,7 +54,7 @@ function ResizeHandle({orientation, value, min, max, onChange, onSave, onReset, 
   function move(event) {
     const active = drag.current;
     if (!active || active.pointer !== event.pointerId) return;
-    const next = clamp(active.value + position(event) - active.start, min, max);
+    const next = clamp(active.value + (position(event) - active.start) / active.zoom, min, max);
     if (next !== active.current) {
       active.current = next;
       onChange(next);
@@ -71,7 +72,7 @@ function ResizeHandle({orientation, value, min, max, onChange, onSave, onReset, 
     onDoubleClick={onReset}
     onPointerDown={event => {
       if (event.button !== 0 || drag.current) return;
-      drag.current = {pointer: event.pointerId, start: position(event), value, current: value};
+      drag.current = {pointer: event.pointerId, start: position(event), value, current: value, zoom: workspaceZoom()};
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={move} onPointerUp={event => { move(event); finish(event); }} onLostPointerCapture={finish}
