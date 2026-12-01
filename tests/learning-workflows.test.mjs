@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {branchAncestors, branchContext, courseDocumentIds, courseMemory, weaknessCandidates} from "../src/learningMemory.js";
+import {branchAncestors, branchContext, courseDocumentIds, courseLearningEvidence, courseMemory, tutorMemory, weaknessCandidates} from "../src/learningMemory.js";
 import {pageIndex, uniqueExerciseDrafts, parseGeneratedExercises, structureImportedQuestion} from "../src/practiceAutomation.js";
 import {retrieveCourse} from "../server/retrieval.ts";
 import {searchQuestions} from "../server/question-search.ts";
@@ -62,6 +62,8 @@ test("graded mistakes become evidence-backed suggestions and only accepted activ
 test("upload indexes keep slide numbers and review dedup preserves SQL variants", () => {
   assert.deepEqual(pageIndex(["第一张", "", "第三张"]), {text:"第一张\n\n第三张\n\n",
     pageStarts:[{page:1, start:0}, {page:3, start:5}]});
+  assert.equal(pageIndex(["x".repeat(150002), "Late-page keyword"]).pageStarts[1].start, 150004);
+  assert.ok(pageIndex(["x".repeat(150002), "Late-page keyword"]).text.endsWith("Late-page keyword\n\n"));
   assert.deepEqual(uniqueExerciseDrafts([{prompt:" SELECT a + b "}, {prompt:"SELECT a - b"}], [{prompt:"select a+b"}]),
     [{prompt:"SELECT a - b"}]);
   const input = JSON.stringify([{prompt:"Choose the index", answer:"B+ tree", options:["Tree","Array","List","Heap"], correctIndex:0},
@@ -70,6 +72,26 @@ test("upload indexes keep slide numbers and review dedup preserves SQL variants"
   const imported = {prompt:"Which index handles a range?\nA. Hash\nB. B-tree\nC. Heap\nD. Stack", explanation:"答案：B。支持范围查找。"};
   assert.equal(structureImportedQuestion(imported).answer, 1);
   assert.equal(structureImportedQuestion({...imported, explanation:"B、C"}).answer, undefined);
+});
+
+test("learning memory scopes evidence to the course and active document, and honors learner edits", () => {
+  const course = {id:"A", name:"Databases", masteryNotes:{k:{status:"established", note:"Review edge cases"}}};
+  const state = {courses:[course, {id:"B", name:"Other"}],
+    settings:{learningProfile:{preferences:"", learned:{preferences:"old", understanding:"Examples first"}}},
+    documents:[{id:"d", course:"A", name:"Document", lastReadAt:5}, {id:"blocked", course:"B", name:"Other doc", lastReadAt:10}],
+    chats:[{course:"A", doc:"d", title:"First", messages:[{role:"assistant"}], learningConclusion:"A key point"},
+      {course:"A", doc:"unattached", title:"Second", messages:[{role:"assistant"}], learningConclusion:"Unrelated"}],
+    knowledge:[{id:"k", course:"A", name:"Joins", docs:["d"]}],
+    exercises:[{id:"q", course:"A", prompt:"Why does the join duplicate rows?", knowledgeIds:["k"], difficulty:"Hard"}],
+    practice:[{id:"s", course:"A", results:[{id:"q", score:50, feedback:"Discuss cardinality."}]}]};
+  const {mastery, documents} = courseLearningEvidence(state, "A");
+  assert.deepEqual(documents.map(doc => doc.id), ["d"]);
+  assert.equal(mastery[0].status, "established");
+  assert.equal(mastery[0].evidence[0].feedback, "Discuss cardinality.");
+  const scoped = tutorMemory(state, course, "Joins", {documents:["d"]});
+  assert.deepEqual(scoped.profile, {understanding:"Examples first"});
+  assert.deepEqual(scoped.conclusions.map(item => item.title), ["First"]);
+  assert.equal(scoped.knowledge[0].learnerAssessment, true);
 });
 
 test("online sources use the submitted search terms and reject untrusted hosts and duplicate links", async () => {

@@ -160,7 +160,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
       created_at: stamp(c),
       updated_at: time(c.updatedAt, now),
       ...dates(c),
-      ui_meta: { ...jsonMeta(c, [...batches, "memoryEnabled", "memoryDecisions", "autoExercises"]), summaries: s.summaries?.[c.id] || [] },
+      ui_meta: { ...jsonMeta(c, [...batches, "memoryEnabled", "memoryDecisions", "learningNotes", "masteryNotes", "autoExercises"]), summaries: s.summaries?.[c.id] || [] },
     });
     for (const name of new Set(["Uncategorized", ...(s.folderNames?.[c.id] || [])])) {
       requireValue(typeof name === "string" && name.trim(), "文件夹名称不能为空");
@@ -195,6 +195,9 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
         "knowledgeSuggestions",
         "ignoredKnowledge",
         "exerciseScan",
+        "summaryPending",
+        "fullTextIndexed",
+        "studyStatus",
         "pageStarts",
         "updatedAt",
       ]),
@@ -259,7 +262,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
       updated_at: time(c.updatedAt, now),
       ...dates(c),
       ui_meta: {
-        ...jsonMeta(c, [...batches, "ignoredKnowledge", "lastOpenedAt", "knowledgeId", "branchSummary"]),
+        ...jsonMeta(c, [...batches, "ignoredKnowledge", "lastOpenedAt", "knowledgeId", "branchSummary", "learningConclusion", "conclusionEdited", "conclusionThrough"]),
         draft: s.drafts?.[c.id] || null,
       },
     });

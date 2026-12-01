@@ -97,7 +97,10 @@ export function projectPractice(s: WorkspaceState, user: string, now: number, ad
     for (const [i, r] of p.results.entries()) {
       const q = questions.get(r.id);
       same(p.course, q, "练习与题目");
-      const score = q.options && q.answer != null ? (r.answer === q.answer ? 100 : 0) : null;
+      requireValue(r.feedback == null || (typeof r.feedback === "string" && r.feedback.length <= 12000), "判题反馈无效");
+      requireValue(r.score == null || [0, 50, 100].includes(r.score), "判题分数无效");
+      const score = q.options && q.answer != null ? (r.answer === q.answer ? 100 : 0) :
+        !q.options && r.feedback ? r.score ?? null : null;
       const id = derived("attempt", p.id, i);
       add("question_attempts", {
         attempt_id: id,
@@ -106,17 +109,17 @@ export function projectPractice(s: WorkspaceState, user: string, now: number, ad
         answer_content: r.answer == null ? null : String(r.answer),
         score,
         is_correct: score == null ? null : Number(score === 100),
-        feedback: null,
+        feedback: q.options ? null : r.feedback || null,
         submitted_at: end,
         seq: i,
       });
-      if (score === 0 || (score !== null && mistakes.has(q.id))) {
+      if (score !== null && (score < 100 || mistakes.has(q.id))) {
         mistakes.set(q.id, {
           mistake_id: derived("mistake", q.id),
           user_id: user,
           question_id: q.id,
           latest_attempt_id: id,
-          status: score === 0 ? "active" : "mastered",
+          status: score < 100 ? "active" : "mastered",
           updated_at: end,
         });
       }

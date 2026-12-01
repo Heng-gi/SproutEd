@@ -3,6 +3,7 @@ import {knowledgeIsAvailable} from "./itemRecovery";
 import {api} from "./workspaceClient";
 import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal, X} from "lucide-react";
 import {useLanguage} from "./language";
+import {documentContext} from "./studyContext";
 
 const groups = [
   ["courses", "Courses", Folder], ["documents", "Documents", FileText],
@@ -41,6 +42,25 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
   }
   const term = normalize(query.trim());
   const match = value => normalize(value).includes(term);
+  const documentHits = React.useMemo(() => {
+    const hits = new Map();
+    if (!term || (type && type !== "documents") || invalidRange) return hits;
+    const courseIds = new Set(courses.map(course => course.id));
+    for (const item of db.documents) {
+      if (!courseIds.has(item.course) || item.trash || (!archived && item.archived) || (scope && scope !== item.course)) continue;
+      const text = normalize(documentContext(item));
+      const offset = text.indexOf(term);
+      if (offset < 0) continue;
+      const start = Math.max(0, offset - 25);
+      const end = Math.min(text.length, offset + Math.max(85, term.length));
+      // Normalization can change offsets, so only use original text when lengths align.
+      const original = documentContext(item);
+      const snippet = (original.length === text.length ? original : text).slice(start, end).replace(/\s+/g, " ");
+      const page = original.length === text.length ? item.pageStarts?.findLast(row => row.start <= offset)?.page : undefined;
+      hits.set(item.id, {snippet:(start ? "…" : "") + snippet + (end < text.length ? "…" : ""), page});
+    }
+    return hits;
+  }, [db.documents, db.courses, term, type, invalidRange, archived, scope]);
   const open = {courses:openCourse, documents:openDocument, chats:openChat, knowledge:openKnowledge};
   const search = new URLSearchParams();
   if(term) {
@@ -89,11 +109,18 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
       const title = display(item, field);
       const index = hit?.index ?? (term ? item.messages?.findIndex(m=>match(m.text)) ?? -1 : -1);
       const detail = (index >= 0 && item.messages?.[index]?.text) || display(item,"description") || t(item.folder) || "";
-      if (!hit && term && ![title,item[field],aliases(item,field),detail,item.description].some(match)) continue;
+      const documentHit = key === "documents" ? documentHits.get(item.id) : null;
+      const titleMatches = [title,item[field],aliases(item,field)].some(match);
+      const otherMatches = key === "documents" ? Boolean(documentHit) :
+        key === "courses" ? [display(item,"description"),item.description,aliases(item,"description")].some(match) :
+        [detail,item.description].some(match);
+      if (!hit && term && !titleMatches && !otherMatches) continue;
       const pos = term ? normalize(detail).indexOf(term) : 0;
       const start = Math.max(0,pos-25);
       const rank = normalize(title) === term ? 3 : match(title) ? 2 : 1;
-      items.push({id:item.id,title,index,time,rank,archived:!!(course.archived || item.archived),snippet: index >= 0 ? (start ? "…" : "") + detail.slice(start,start+110) : "", course:display(course,"name")});
+      items.push({id:item.id,title,index,time,rank,archived:!!(course.archived || item.archived),
+        page:documentHit?.page, snippet:documentHit?.snippet ?? (index >= 0 ? (start ? "…" : "") + detail.slice(start,start+110) : ""),
+        course:display(course,"name")});
     }
     items.sort((a,b) => (term && sort === "relevance" ? b.rank-a.rank : 0) || b.time-a.time);
     return {key,label,Icon,items:!browsing ? items.slice(0,3) : items};
@@ -102,6 +129,7 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
   function selectResult(key, item) {
     if (item.archived) restore(key, item.id);
     if (key === "chats") openChat(item.id, item.index);
+    else if (key === "documents" && item.page) openDocument(item.id, item.page, {resume:false});
     else open[key](item.id);
   }
 
@@ -158,7 +186,8 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
       {results.map(({key, label, Icon, items}) => <section key={key}>
         {browsing && <h3>{t(label)}</h3>}
         {items.map(item => {
-          const detail = [item.archived && t("Restore to open"), key !== "courses" && item.course, item.snippet].filter(Boolean).join(" · ");
+          const detail = [item.archived && t("Restore to open"), key !== "courses" && item.course,
+            item.page && t("Page {page}", {page:item.page}), item.snippet].filter(Boolean).join(" · ");
           return <button type="button" className="workspace-result" key={item.id} onClick={() => selectResult(key, item)}>
             <Icon size={18} strokeWidth={1.7} aria-hidden="true"/>
             <span><strong>{item.title}</strong>{detail && <small>{detail}</small>}</span>

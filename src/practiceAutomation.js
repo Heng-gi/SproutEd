@@ -28,15 +28,16 @@ export function uniqueExerciseDrafts(drafts, existing = []) {
   });
 }
 
-export function pageIndex(pages, budget = 150000) {
+export function pageIndex(pages, budget = Infinity) {
   let text = "";
   const starts = [];
   for (const [index, content] of pages.entries()) {
     if (text.length >= budget) break;
     if (!content) continue;
-    starts.push({page:index + 1, start:text.length});
     const available = budget - text.length;
     const slice = (content + "\n\n").slice(0, available).replace(/[\uD800-\uDBFF]$/, "");
+    if (!slice) break;
+    starts.push({page:index + 1, start:text.length});
     text += slice;
   }
   return {text, pageStarts:starts};
@@ -44,20 +45,22 @@ export function pageIndex(pages, budget = 150000) {
 
 export function structureImportedQuestion(row) {
   const lines = row.prompt.split("\n");
-  const option = /^\s*([A-D])[.、):：]\s*(\S.*)$/i;
+  const option = /^\s*([A-F])[.、):：]\s*(\S.*)$/i;
   const first = lines.findIndex(line => option.test(line.normalize("NFKC")));
   if (first < 1) return row;
-  const choices = lines.slice(first, first + 4).map(line => line.normalize("NFKC").match(option));
-  if (choices.length !== 4 || choices.some((match, index) => match?.[1].toUpperCase() !== "ABCD"[index]) ||
-    lines.slice(first + 4).some(line => line.trim())) return row;
+  const labels = "ABCDEF";
+  const choices = lines.slice(first).filter(line => line.trim()).map(line => line.normalize("NFKC").match(option));
+  if (choices.length < 2 || choices.length > labels.length ||
+    choices.some((match, index) => match?.[1].toUpperCase() !== labels[index])) return row;
   const answer = row.explanation.normalize("NFKC").trim()
-    .match(/^(?:(?:答案|参考答案|answer)\s*[:：]\s*)?([A-D])(?=$|[\s.,、:：。)])/i);
+    .match(/^(?:(?:答案|参考答案|answer)\s*[:：]\s*)?([A-F])(?=$|[\s.,、:：。)])/i);
   if (!answer) return row;
   // A second choice can be a multiple-answer key; keep the original question for review.
-  if (/^\s*(?:[,、/和及]|or|and)\s*[A-D](?:\b|$)/i.test(row.explanation.normalize("NFKC").trim().slice(answer[0].length))) return row;
+  if (/^\s*(?:[,、/和及]|or|and)\s*[A-F](?![a-z0-9])/i.test(row.explanation.normalize("NFKC").trim().slice(answer[0].length))) return row;
   const options = choices.map(match => match[2].trim());
-  if (new Set(options).size !== options.length) return row;
-  return {...row, prompt:lines.slice(0, first).join("\n").trim(), options, answer:"ABCD".indexOf(answer[1].toUpperCase())};
+  const correct = labels.indexOf(answer[1].toUpperCase());
+  if (correct >= options.length || new Set(options).size !== options.length) return row;
+  return {...row, prompt:lines.slice(0, first).join("\n").trim(), options, answer:correct};
 }
 
 export function parseGeneratedExercises(reply, count, kind) {

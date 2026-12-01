@@ -866,46 +866,62 @@ dialog .course-description-input { background: var(--surface); font-size: 0.875r
 }
 .practice-layout {
   display: grid;
-  grid-template-columns: minmax(0, 42rem);
+  grid-template-columns: minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
-.practice-question, .practice-response {
+.practice-question, .practice-response, .practice-feedback {
   min-width: 0;
+}
+.practice-question, .practice-response {
+  padding: clamp(16px, 2.5cqw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
 }
 .practice-question .question-meta, .practice-credit {
   font-size: .75rem;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.practice-question h1 {
+.practice-question > h1 {
   font-size: 1.125rem;
   line-height: 1.35;
   letter-spacing: -.015em;
   margin: 6px 0 12px;
   overflow-wrap: anywhere;
 }
-.practice-prompt {
-  display: grid;
-  gap: .65em;
+.practice-session .message-markdown {
   font-size: 1rem;
-  line-height: 1.62;
   overflow-wrap: anywhere;
 }
-.practice-prompt p {
-  white-space: pre-wrap;
-}
+.practice-session .message-markdown p + p { margin-top: .85em; }
+.practice-session .message-markdown[data-line-breaks] :is(p,li) { white-space: pre-line; }
+.practice-session .message-markdown img { max-width: 100%; height: auto; }
+.memory-editor textarea { min-width: 0; width: 100%; resize: vertical; }
+.memory-editor { margin-block: 10px; }
+.course-memory-evidence { display: grid; gap: 20px; }
+.course-memory-evidence > section { display: grid; gap: 10px; border-bottom: 1px solid var(--line); padding-block: 0 16px; min-width: 0; }
+.course-memory-evidence h3 { font-size: 1rem; }
+.memory-sources { list-style: none; padding: 0; margin: 0; }
+.memory-sources > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 8px; }
+.memory-sources button { overflow-wrap: anywhere; text-align: start; }
+.memory-conclusions > li > details { width: 100%; }
+.memory-conclusions summary { cursor: pointer; overflow-wrap: anywhere; }
+.memory-conclusions .message-markdown { margin-block: 8px; }
 .practice-credit {
   margin-top: 12px;
 }
 .practice-answer-label {
   display: grid;
-  gap: 7px;
-  font-size: .8125rem;
-  font-weight: 500;
+  gap: 10px;
+  font-weight: 600;
+}
+.practice-response > h2, .practice-feedback > h2 {
+  font-size: 1rem;
+  margin-bottom: 10px;
 }
 .practice-response .written-answer {
-  min-height: 130px;
+  min-height: 160px;
   resize: vertical;
   font-size: .9375rem;
   font-weight: 400;
@@ -918,26 +934,24 @@ dialog .course-description-input { background: var(--surface); font-size: 0.875r
   margin: 0;
   font-size: .9375rem;
 }
-.practice-response .answer-feedback {
-  padding: 15px;
-  margin-top: 14px;
-  font-size: .875rem;
-}
-.practice-response .answer-feedback h2 {
-  font-size: 1rem;
-  margin-bottom: 6px;
+.practice-session .practice-feedback { padding: clamp(16px, 2.5cqw, 30px); margin: 0; }
+.practice-feedback details { margin-top: 12px; }
+.practice-feedback summary { cursor: pointer; margin-bottom: 8px; }
+@container (min-width: 680px) {
+  .practice-layout:not(.has-source) { grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); }
+  .practice-layout:not(.has-source) > .practice-feedback { grid-column: 1 / -1; }
 }
 @container (min-width: 850px) {
   .practice-layout.has-source {
     grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
-    grid-template-rows: auto 1fr;
     gap: 20px clamp(20px, 3cqw, 48px);
   }
   .has-source > .practice-source {
-    grid-area: 1 / 2 / span 2;
+    grid-area: 1 / 2 / span 3;
     position: sticky;
     top: 16px;
   }
+  .has-source > .practice-response, .has-source > .practice-feedback { grid-column: 1; }
 }
 .progress-track {
   height: 3px;
@@ -2763,7 +2777,6 @@ mark[data-annotation="combined"] {
 .exercise-source-image { display: block; max-width: 100%; height: auto; margin: 8px auto; }
 .exercise-source-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .exercise-source-text { max-height: 220px; overflow: auto; margin: 0; font-size: .8125rem; }
-.practice-session .answer-feedback p { white-space: pre-wrap; }
 .practice-source {
   min-width: 0;
   border: 1px solid var(--line);

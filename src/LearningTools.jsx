@@ -9,7 +9,9 @@ import {ExerciseSourceDisclosure} from "./ExerciseSource";
 import {discardUpload, downloadDocumentPreview, uploadOriginal} from "./workspaceClient";
 import {documentFileTypes, documentType, isImageDocument, isOfficeDocument, supportedDocument} from "./studyContext";
 import {organizeExerciseText, parseExerciseText} from "./exerciseText";
+import {structureImportedQuestion} from "./practiceAutomation";
 import {workspaceZoom} from "./theme";
+import {MessageMarkdown} from "./MessageMarkdown";
 
 export function PeerTabs({nodes,current,onChoose}) {
   const {display,t}=useLanguage();
@@ -233,11 +235,14 @@ export function ExerciseImport({user, ask, configure, initialFile, active, backg
           throw error;
         });
       }
-      const items = parsed.map(question => ({
+      const items = parsed.map(structureImportedQuestion).map(question => ({
         ...question, prompt:question.prompt.trim(), explanation:question.explanation.trim(),
         id:question.id || uid(), setId, setName, source:entry?.file.name || setName,
         sourceType:entry ? "import" : "manual", title:question.prompt.trim(), topic:setName,
-        kind:"Written response", options:null, answer:null,
+        kind:question.options ? "Multiple choice" : "Written response",
+        options:question.options || null, answer:question.answer ?? null,
+        answerOrigin:question.explanation.trim() ? entry && question.answerPage ? "source" : "user" : "missing",
+        ...(question.answerPage && {provenance:{answerPage:question.answerPage}}),
         ...(entry && {sourceDocumentId:entry.id, sourcePage:question.sourcePage || 1}),
       }));
       keepDraft.current = true;
@@ -340,7 +345,7 @@ export function PracticeLibrary({questions, history, historyQuestions, start, ad
   for (const session of history) for (const result of [...session.results].reverse()) {
     if (result.score != null && !latest.has(result.id)) latest.set(result.id, result.score);
   }
-  const wrong = questions.filter(question => latest.get(question.id) === 0);
+  const wrong = questions.filter(question => latest.has(question.id) && latest.get(question.id) < 100);
   const bank = questions.filter(question => saved.includes(question.id));
   const historyById = new Map(historyQuestions.map(question => [question.id, question]));
   const empty = (Icon, title, description) => <div className="empty">
@@ -416,9 +421,12 @@ export function PracticeLibrary({questions, history, historyQuestions, start, ad
         </summary>
         <ol className="practice-results">{session.results.map((result, index) => {
           const question = historyById.get(result.id);
-          return <li key={index}><strong>{t(question?.prompt || result.id)}</strong>
+          return <li key={index}><MessageMarkdown text={t(question?.prompt || result.id)}/>
             <p>{t("Your answer")} · {t(question?.options?.[result.answer] ?? result.answer)}</p>
-            {question?.explanation && <p>{t(question.explanation)}</p>}</li>;
+            {result.score != null && <p>{result.score}%</p>}
+            {result.feedback && <MessageMarkdown text={result.feedback}/>}
+            {question?.explanation && <details><summary>{t("Reference answer")}</summary>
+              <MessageMarkdown text={t(question.explanation)}/></details>}</li>;
         })}</ol>
       </details>)}
     </div> : empty(Clock, "No practice history yet.", "Complete a session to see your history."))}

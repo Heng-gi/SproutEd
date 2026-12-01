@@ -1,14 +1,16 @@
 import React from "react";
-import {ArrowLeft, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
+import {ArrowLeft, Brain, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
 import {useLanguage} from "./language";
 import {AIModelSettings} from "./AIModelSettings";
 import {textSizes, readingSize} from "./theme";
 import {PageHeading} from "./PageHeading";
+import {LearnerProfileForm} from "./LearningMemoryPanel";
 
 const sections = [
   ["Appearance", PanelTop],
   ["Language", Languages],
   ["AI models", Sparkles],
+  ["Learning memory", Brain],
   ["Privacy & data", Vault],
   ["About", Info],
 ];
@@ -20,7 +22,7 @@ function Row({label, detail, children}) {
   </div>;
 }
 
-export function WorkspaceSettings({connected, modelUser, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys}) {
+export function WorkspaceSettings({connected, modelUser, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, saveProfile}) {
   const {t, language, toggleLanguage} = useLanguage();
 
   function content() {
@@ -59,6 +61,7 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
         <AIModelSettings user={modelUser} config={modelConfig} updateConfig={updateModelConfig} keys={apiKeys}
           onReady={returnToQuestion}/>
       </>;
+      case "Learning memory": return <LearnerProfileForm preferences={preferences} save={saveProfile}/>;
       case "Privacy & data": return <>
         <p className="settings-note">{t(connected ? "Your course data is stored in PostgreSQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
         <Row label={t("Workspace export")}>

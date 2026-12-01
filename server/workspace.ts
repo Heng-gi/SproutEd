@@ -294,6 +294,7 @@ export function workspace(t: StoredTables, preferences: unknown): WorkspaceState
             ? Number(r.answer_content)
             : r.answer_content,
         score: r.score,
+        ...(r.feedback && {feedback:r.feedback}),
       }));
     const scores = results.filter((r) => r.score != null),
       end = millis(p.completed_at);

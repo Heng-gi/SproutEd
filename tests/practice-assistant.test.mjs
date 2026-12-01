@@ -1,6 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {requestPractice} from "../src/practiceAssistant.js";
+import {gradeWrittenAnswer, requestPractice} from "../src/practiceAssistant.js";
+
+test("written grading preserves Markdown, leaves uncertainty unscored, and rejects malformed verdicts", async () => {
+  const input = {question:{prompt:"Explain SELECT", explanation:"Projection"}, answer:"It chooses columns.", language:"en"};
+  assert.deepEqual(await gradeWrittenAnswer({...input, ask:async messages => {
+    assert.equal(JSON.parse(messages[1].content).answer, input.answer);
+    return '{"verdict":"partial","feedback":"**Projection** controls columns."}';
+  }}), {score:50, feedback:"**Projection** controls columns."});
+  assert.equal((await gradeWrittenAnswer({...input, ask:async () => '{"verdict":"unclear","feedback":"Missing figure."}'})).score, null);
+  await assert.rejects(gradeWrittenAnswer({...input, ask:async () => '{"verdict":"maybe","feedback":""}'}), /unreadable/);
+});
 
 const source = {url:"https://ocw.mit.edu/exams", title:"Database exams", publisher:"MIT OpenCourseWare", snippet:"Practice on SQL"};
 const defaults = {course:"数据库", language:"zh", questions:[], concepts:[], memory:[]};

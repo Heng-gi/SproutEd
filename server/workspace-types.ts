@@ -57,7 +57,7 @@ export type ExerciseItem = CourseRecord & {
 };
 export type PracticeItem = CourseRecord & {
   title?: string; startedAt?: number | null; date?: string; score?: number | null;
-  results: {id: string; answer?: string | number | null; score?: number | null}[];
+  results: {id: string; answer?: string | number | null; score?: number | null; feedback?: string}[];
 };
 export type RecentVisit = {course: string; doc?: string | null; chat?: string | null; time: number | null};
 type LastVisit = {id: string; at: number | null};

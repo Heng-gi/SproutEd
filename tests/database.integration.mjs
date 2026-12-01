@@ -672,9 +672,16 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
       const course = state.courses.find(row => row.id === "parallel");
       course.autoExercises = false;
       course.memoryDecisions = {fixture:"accepted"};
+      course.learningNotes = "Review which columns a projection keeps.";
+      course.masteryNotes = {fixture:{status:"review", note:"Practice with NULLs."}};
+      state.settings.learningProfile = {preferences:"Examples first."};
+      state.summaries.parallel = [{id:"fixture-summary", text:"An editable summary."}];
       state.documents.push({id:imported.sourceDocumentId, course:"parallel", type:"PDF", name:imported.source,
-        text:"Page one\n\nPage three\n\n", pageStarts:[{page:1,start:0},{page:3,start:10}], exerciseScan:{state:"reviewed"}});
+        text:"Page one\n\nPage three\n\n", pageStarts:[{page:1,start:0},{page:3,start:10}], exerciseScan:{state:"reviewed"},
+        fullTextIndexed:true, summaryPending:true, studyStatus:"studying"});
       state.exercises.push(imported);
+      state.practice.push({id:"written-session", course:"parallel", updatedAt:1700000006000,
+        results:[{id:imported.id, answer:"One key is missing.", score:50, feedback:"**Check** both keys."}]});
       state.exercises.push({id:"generated-provenance", course:"parallel", prompt:"Write a new query.", explanation:"Use SELECT.",
         answerOrigin:"generated", sourceType:"generated", provenance});
     })).res);
@@ -687,7 +694,17 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     assert.deepEqual(updated.exercises.find(q => q.id === "generated-provenance").provenance, provenance);
     assert.deepEqual(updated.courses.find(row => row.id === "parallel").memoryDecisions, {fixture:"accepted"});
     assert.equal(updated.courses.find(row => row.id === "parallel").autoExercises, false);
-    assert.equal(updated.documents.find(row => row.id === imported.sourceDocumentId).exerciseScan.state, "reviewed");
+    assert.equal(updated.courses.find(row => row.id === "parallel").masteryNotes.fixture.status, "review");
+    assert.equal(updated.courses.find(row => row.id === "parallel").learningNotes, "Review which columns a projection keeps.");
+    assert.equal(updated.settings.learningProfile.preferences, "Examples first.");
+    assert.equal(updated.summaries.parallel[0].text, "An editable summary.");
+    const studyDoc = updated.documents.find(row => row.id === imported.sourceDocumentId);
+    assert.equal(studyDoc.exerciseScan.state, "reviewed");
+    assert.equal(studyDoc.studyStatus, "studying");
+    assert.equal(studyDoc.fullTextIndexed, true);
+    assert.equal(studyDoc.summaryPending, true);
+    assert.deepEqual(updated.practice.find(row => row.id === "written-session").results[0],
+      {id:imported.id, answer:"One key is missing.", score:50, feedback:"**Check** both keys."});
     const [chunks] = await pool.execute("SELECT page_number FROM document_chunks WHERE document_id=? ORDER BY chunk_index",
       [first.id + ":" + imported.sourceDocumentId]);
     assert.deepEqual(chunks.map(chunk => Number(chunk.page_number)), [1, 3]);

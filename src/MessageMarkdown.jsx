@@ -28,9 +28,9 @@ function CodeBlock({node, children}) {
   </div>;
 }
 
-export function MessageMarkdown({text, highlights, choicesById, onOpenHighlight, onMouseUp, onKeyUp}) {
+export function MessageMarkdown({text, highlights, choicesById, onOpenHighlight, onMouseUp, onKeyUp, preserveLineBreaks}) {
   const {t} = useLanguage();
-  return <div className="message-body message-markdown" onMouseUp={onMouseUp} onKeyUp={onKeyUp}>
+  return <div className="message-body message-markdown" data-line-breaks={preserveLineBreaks || undefined} onMouseUp={onMouseUp} onKeyUp={onKeyUp}>
     <ReactMarkdown skipHtml remarkPlugins={messageRemark} rehypePlugins={[...messageRehype, [markMessage, {highlights, choicesById, source:text}]]}
       components={{
         pre:CodeBlock,
