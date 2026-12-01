@@ -1,10 +1,15 @@
+import type { IncomingMessage } from "node:http";
+import type { RequestOptions } from "node:http";
+import type { LookupAddress } from "node:dns";
+
+export type ModelFetcher = (url: string | URL, options: {method: string; headers: Record<string,string>; body?: string; signal: AbortSignal; redirect?: RequestRedirect}) => Promise<{ok: boolean; status: number; json?: () => Promise<unknown>}>;
 import {lookup} from "node:dns/promises";
 import {request as requestHTTP} from "node:http";
 import {request as requestHTTPS} from "node:https";
 import {BlockList, isIP} from "node:net";
-import {ApiError} from "./values.mjs";
+import {ApiError} from "./values.ts";
 
-function ranges(subnets) {
+function ranges(subnets: [string, number][]) {
   const list = new BlockList();
   for (const [address, bits] of subnets) list.addSubnet(address, bits, isIP(address) === 4 ? "ipv4" : "ipv6");
   return list;
@@ -25,11 +30,11 @@ const globalIPv6 = ranges([["2000::", 3]]);
 const proxyHeaders = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "cf-connecting-ip"];
 const responseLimit = 8 * 1024 * 1024;
 
-function bareHost(host) {
+function bareHost(host: string) {
   return host.replace(/^\[|\]$/g, "");
 }
 
-function addressKind(address) {
+function addressKind(address: string): "blocked" | "private" | "public" {
   const family = isIP(address);
   if (!family) return "blocked";
   if (family === 6) {
@@ -46,7 +51,7 @@ function addressKind(address) {
   return family === 4 || globalIPv6.check(address, type) ? "public" : "blocked";
 }
 
-export function canUsePrivateModels(req, trustedDeployment = process.env.AILEARNER_AI_ALLOW_PRIVATE_NETWORK === "1") {
+export function canUsePrivateModels(req: IncomingMessage, trustedDeployment = process.env.AILEARNER_AI_ALLOW_PRIVATE_NETWORK === "1") {
   if (trustedDeployment) return true;
   if (proxyHeaders.some(header => Object.hasOwn(req.headers, header)) ||
       addressKind(req.socket.remoteAddress || "") !== "private") return false;
@@ -58,7 +63,7 @@ export function canUsePrivateModels(req, trustedDeployment = process.env.AILEARN
   }
 }
 
-export async function modelAddresses(url, allowPrivate, resolve = lookup) {
+export async function modelAddresses(url: URL, allowPrivate: boolean, resolve: (host: string, options: {all: true}) => Promise<LookupAddress[]> = lookup) {
   const hostname = bareHost(url.hostname);
   const family = isIP(hostname);
   const resolved = family ? [{address:hostname, family}] : await resolve(hostname, {all:true});
@@ -74,15 +79,15 @@ export async function modelAddresses(url, allowPrivate, resolve = lookup) {
   throw new ApiError(403, "This model address points to a reserved network address.");
 }
 
-export function createModelFetcher(allowPrivate) {
+export function createModelFetcher(allowPrivate: boolean): ModelFetcher {
   return async function fetchModel(url, {method, headers, body, signal}) {
     const target = new URL(url);
     try {
       const addresses = await modelAddresses(target, allowPrivate);
       signal.throwIfAborted();
       const request = target.protocol === "https:" ? requestHTTPS : requestHTTP;
-      const incoming = await new Promise((resolve, reject) => {
-        const outgoing = request(target, {
+      const incoming = await new Promise<IncomingMessage>((resolve, reject) => {
+        const options: RequestOptions & {autoSelectFamily: boolean} = {
           method, signal, agent:false, autoSelectFamily:true,
           headers:{...headers, "Accept-Encoding":"identity", ...(body && {"Content-Length":Buffer.byteLength(body)})},
           // Reuse the checked answers for this socket. The URL still supplies Host and TLS identity.
@@ -90,11 +95,12 @@ export function createModelFetcher(allowPrivate) {
             if (options.all) callback(null, addresses);
             else callback(null, addresses[0].address, addresses[0].family);
           },
-        }, resolve);
+        };
+        const outgoing = request(target, options, resolve);
         outgoing.once("error", reject);
         outgoing.end(body);
       });
-      const status = incoming.statusCode;
+      const status = incoming.statusCode ?? 502;
       if (status >= 300 && status < 400) {
         incoming.destroy();
         throw new ApiError(422, "The model provider redirected the request. Enter its final API base URL.");
@@ -103,7 +109,7 @@ export function createModelFetcher(allowPrivate) {
         incoming.destroy();
         return {ok:false, status};
       }
-      const chunks = [];
+      const chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of incoming) {
         bytes += chunk.length;

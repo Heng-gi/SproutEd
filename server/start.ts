@@ -2,14 +2,14 @@ import http from "node:http";
 import path from "node:path";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { connectDatabase, root } from "./database.mjs";
-import { createApi } from "./api.mjs";
+import { connectDatabase, root } from "./database.ts";
+import { createApi } from "./api.ts";
 const pool = await connectDatabase(),
   api = await createApi(pool);
 const base = path.join(root, "dist/client");
 // The same build serves as an offline prototype on static hosts.
 const connectedIndex = (await readFile(path.join(base, "index.html"), "utf8")).replace(" data-offline-demo", "");
-const types = {
+const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript",
   ".css": "text/css",
@@ -20,14 +20,15 @@ const types = {
   ".wasm": "application/wasm",
 };
 const server = http.createServer(async (req, res) => {
-  if (req.url.startsWith("/api/")) return api(req, res);
+  const url = req.url || "/";
+  if (url.startsWith("/api/")) return api(req, res);
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.writeHead(405);
     res.end();
     return;
   }
   try {
-    const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
+    const pathname = decodeURIComponent(new URL(url, "http://localhost").pathname);
     const file = path.resolve(base, "." + (pathname === "/" ? "/index.html" : pathname));
     if (!file.startsWith(base + path.sep) || !(await stat(file)).isFile()) throw new Error();
     res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream");

@@ -105,9 +105,13 @@ async function readOffice(file, type, recognize, signal, progress) {
     }
 
     const relationships = archive.file(entry.name.replace(/([^/]+)$/, "_rels/$1.rels"));
-    if (!relationships) continue;
+    if (!relationships) {
+      pages.push("");
+      continue;
+    }
     const links = new DOMParser().parseFromString(await relationships.async("string"), "application/xml");
     const references = new Set(Array.from(xml.getElementsByTagNameNS(drawingNS, "blip"), image => image.getAttributeNS(officeRelationships, "embed")));
+    const fragments = [];
     for (const link of links.getElementsByTagName("Relationship")) {
       const target = link.getAttribute("Target");
       if (!references.has(link.getAttribute("Id")) || !target || link.getAttribute("TargetMode") === "External") continue;
@@ -115,11 +119,12 @@ async function readOffice(file, type, recognize, signal, progress) {
       const media = location.origin === "https://slides.invalid" && archive.file(location.pathname.slice(1));
       if (media && isImageDocument(documentType(media.name))) {
         signal.throwIfAborted();
-        pages.push(await recognize(await media.async("blob")));
+        fragments.push(await recognize(await media.async("blob")));
       }
     }
+    pages.push(fragments.join("\n\n"));
   }
-  return pages.join("\n\n");
+  return pages;
 }
 
 async function readDocumentPages(file, signal, progress) {
@@ -172,7 +177,7 @@ async function readDocumentPages(file, signal, progress) {
     let pages;
     if (["txt", "md", "markdown"].includes(type)) pages = [await file.text()];
     else if (type === "pdf") pages = await readPdf(file, recognize, signal, progress);
-    else if (type === "pptx" || type === "docx") pages = [await readOffice(file, type, recognize, signal, progress)];
+    else if (type === "pptx" || type === "docx") pages = await readOffice(file, type, recognize, signal, progress);
     else if (isImageDocument(type)) pages = [await recognize(file)];
     else throw new ExerciseFileError("Choose a supported document file.");
     signal.throwIfAborted();

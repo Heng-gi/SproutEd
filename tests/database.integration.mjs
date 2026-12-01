@@ -1,22 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, createHmac, scryptSync } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import { readFile, stat, rm, mkdir, writeFile, readdir } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
-import { connectDatabase, dataDirectory, removeWorkspace, transaction } from "../server/database.mjs";
-import { createApi } from "../server/api.mjs";
-import { account, sessionUser } from "../server/accounts.mjs";
-import { markAccountFiles, resumeAccountFileCleanup } from "../server/account-files.mjs";
-import { migrateUsernames } from "../server/usernames.mjs";
-import { keys, tableNames } from "../server/records.mjs";
+import { connectDatabase, dataDirectory, removeWorkspace, transaction } from "../server/database.ts";
+import { createApi } from "../server/api.ts";
+import { markAccountFiles, resumeAccountFileCleanup } from "../server/account-files.ts";
+import { keys, tableNames } from "../server/records.ts";
 import { workspaceChanges } from "../src/workspaceChanges.js";
 import { legacySeed } from "../src/legacyExamples.js";
-import { cleanAccountExamples } from "../server/example-cleanup.mjs";
+import { cleanAccountExamples } from "../server/example-cleanup.ts";
 import { markItems, restoreItems } from "../src/itemRecovery.js";
 
-test("browser API and the 36 MySQL tables", async (t) => {
+test("browser API and the 36 PostgreSQL tables", async (t) => {
   const modelCalls = [];
   const modelBase = "https://models.example.test/v1";
   const pool = await connectDatabase(),
@@ -147,13 +145,24 @@ test("browser API and the 36 MySQL tables", async (t) => {
     assert.deepEqual(await cleanAccountExamples(pool, untouched.id, true), []);
   });
   await t.test("schema, account isolation and restorable login", async () => {
-    const [tables] = await pool.query("SHOW TABLES");
+    pass(await req("health"));
+    assert.deepEqual((await req("health")).result, {status:"ok", database:"postgresql"});
+    const [tables] = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()");
     for (const name of ["users", "rag_chunk_embeddings", "workspace_ai_settings", ...tableNames])
       assert.ok(
         tables.some((t) => Object.values(t)[0] === name),
         name,
       );
     assert.equal(tableNames.length + 3, 36);
+    {
+      const restarted = await connectDatabase();
+      try {
+        const [migrations] = await restarted.query("SELECT version FROM ailearner_migrations");
+        assert.equal(migrations.filter(row => row.version === "001_initial.sql").length, 1);
+        const [[extension]] = await restarted.query("SELECT extname FROM pg_extension WHERE extname = 'vector'");
+        assert.equal(extension.extname, "vector");
+      } finally { await restarted.end(); }
+    }
     assert.equal((await req("workspace")).status, 401);
     const good = await req("login", "POST", { username: first.username, password: first.password });
     pass(good);
@@ -214,9 +223,9 @@ test("browser API and the 36 MySQL tables", async (t) => {
       ...connection, baseUrl:"https://another.example.test/v1"}}, owner)).status, 422);
 
     const query = "数据库索引如何工作？";
-    const runChat = (mode, who = owner, courseId = ownCourse) => req("ai/chat", "POST", {
+    const runChat = (mode, who = owner, courseId = ownCourse, policy = {}, documents) => req("ai/chat", "POST", {
       ...(who === owner ? savedTarget("chat") : chat), messages:[{role:"user", content:query}],
-      retrieval:{courseId, query, policy:{mode, minScore:0.1},
+      retrieval:{courseId, query, documents, policy:{mode, minScore:0.1, ...policy},
         embedding:who === owner ? savedTarget("embedding") : model("embedding"),
         rerank:who === owner ? savedTarget("rerank") : model("rerank")},
     }, who);
@@ -228,6 +237,10 @@ test("browser API and the 36 MySQL tables", async (t) => {
     const prompt = modelCalls.at(-1).body.messages.at(-1).content;
     assert.match(prompt, /索引使用 B\+ Tree/);
     assert.doesNotMatch(prompt, /OLD_SECRET|OUTSIDE_SECRET/);
+    pass(await runChat("keyword", owner, ownCourse, {}, ["absent"]));
+    assert.equal(modelCalls.at(-1).body.messages.at(-1).content, query);
+    pass(await runChat("keyword", owner, ownCourse, {}, ["rag-index"]));
+    assert.match(modelCalls.at(-1).body.messages.at(-1).content, /索引使用 B\+ Tree/);
 
     modelCalls.length = 0;
     pass(await runChat("hybrid"));
@@ -235,8 +248,9 @@ test("browser API and the 36 MySQL tables", async (t) => {
     const [[{total}]] = await pool.execute("SELECT COUNT(*) total FROM rag_chunk_embeddings WHERE chunk_id LIKE ?", [owner.id + ":%"]);
     assert.equal(total, 3);
     modelCalls.length = 0;
-    pass(await runChat("hybrid"));
+    pass(await runChat("hybrid", owner, ownCourse, {vectorWeight:1, minScore:0.9}));
     assert.equal(modelCalls.filter(call => Array.isArray(call.body?.input)).length, 0);
+    assert.match(modelCalls.at(-1).body.messages.at(-1).content, /索引使用 B\+ Tree/);
 
     const edited = await snapshot(owner);
     const next = structuredClone(edited.state);
@@ -339,38 +353,6 @@ test("browser API and the 36 MySQL tables", async (t) => {
     assert.deepEqual((await req("session","GET",undefined,who)).result,details.result);
     assert.deepEqual((await snapshot(who)).state,before.state);
     assert.equal((await req("session","GET",undefined,first)).result.user,first.id);
-  });
-
-  await t.test("email accounts migrate once, including duplicate prefixes and pre-upgrade cookies", async () => {
-    const conn = await pool.getConnection();
-    const ids = [randomUUID(),randomUUID(),randomUUID()];
-    const password = randomUUID(), salt = randomUUID();
-    const passwordHash = salt + ":" + scryptSync(password,salt,64).toString("hex");
-    try {
-      // This table shadows users only on this connection.
-      await conn.query("CREATE TEMPORARY TABLE users (user_id CHAR(36) PRIMARY KEY, email VARCHAR(254) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)");
-      const emails = ["小林@example.invalid","小林@other.invalid","Ａlice+课@example.invalid"];
-      for (const [i,id] of ids.entries()) {
-        await conn.execute("INSERT INTO users VALUES(?,?,?,?,?)", [id,emails[i],passwordHash,"2020-01-0"+(i+1),"2020-01-02"]);
-      }
-      await migrateUsernames(conn);
-      await migrateUsernames(conn);
-      const [rows] = await conn.query("SELECT user_id,username,email,password_hash FROM users ORDER BY created_at");
-      assert.deepEqual(rows.map(r=>r.username),["小林","小林_2","Alice_课"]);
-      assert.deepEqual(rows.map(r=>r.user_id),ids);
-      assert.deepEqual(rows.map(r=>r.email),emails);
-      assert.ok(rows.every(r=>r.password_hash===passwordHash));
-      assert.equal((await account(conn,"login",{username:"小林_2",password})).id,ids[1]);
-      assert.equal((await account(conn,"login",{username:emails[0],password})).id,ids[0]);
-      assert.equal((await account(conn,"login",{email:emails[1],password})).username,"小林_2");
-      const token = ids[0]+"."+(Date.now()+60000), key = randomUUID();
-      const oldRequest = {headers:{cookie:"ail_session="+token+"."+createHmac("sha256",key).update(token).digest("base64url")}};
-      assert.equal((await sessionUser(conn,oldRequest,key)).id,ids[0]);
-      await conn.execute("UPDATE users SET session_version=1 WHERE user_id=?",[ids[0]]);
-      assert.equal(await sessionUser(conn,oldRequest,key),null);
-    } finally {
-      try {await conn.query("DROP TEMPORARY TABLE IF EXISTS users");} finally {conn.release();}
-    }
   });
 
   await t.test("original file, text chunks and independent recent document and chat", async () => {
@@ -589,14 +571,14 @@ test("browser API and the 36 MySQL tables", async (t) => {
         first.id + ":reading",
         mark.highlight_id,
       ]),
-      { code: "ER_CHECK_CONSTRAINT_VIOLATED" },
+      { code: "23514" },
     );
     await assert.rejects(
       pool.execute(
         "UPDATE conversation_highlights SET relation_type='origin' WHERE conversation_id=? AND highlight_id=?",
         [first.id + ":first-branch", first.id + ":document-mark"],
       ),
-      { code: "ER_DUP_ENTRY" },
+      { code: "23505" },
     );
   });
   await t.test("rollback, stale tabs, keeping quotes when a highlight is removed", async () => {
@@ -682,16 +664,33 @@ test("browser API and the 36 MySQL tables", async (t) => {
     );
     const [[again]] = await pool.execute("SELECT status FROM mistake_records WHERE user_id=?", [first.id]);
     assert.equal(again.status, "mastered");
-    const imported = {id:"imported-exercise", course:"parallel", prompt:"Compare the two rows.", explanation:"The keys differ.",
+    const imported = {id:"imported-exercise", course:"parallel", prompt:"Compare the two rows.", explanation:"The keys differ.", answerOrigin:"source",
       setId:"imported-set", setName:"Imported", source:"Worksheet.pdf", sourceDocumentId:"exercise-source", sourcePage:3};
+    const provenance = {sourceUrl:"https://ocw.mit.edu/exams", publisher:"MIT OpenCourseWare", retrievedAt:1700000000000,
+      model:"fixture-chat", referenceIds:[imported.id]};
     pass((await change(state => {
-      state.documents.push({id:imported.sourceDocumentId, course:"parallel", type:"PDF", name:imported.source});
+      const course = state.courses.find(row => row.id === "parallel");
+      course.autoExercises = false;
+      course.memoryDecisions = {fixture:"accepted"};
+      state.documents.push({id:imported.sourceDocumentId, course:"parallel", type:"PDF", name:imported.source,
+        text:"Page one\n\nPage three\n\n", pageStarts:[{page:1,start:0},{page:3,start:10}], exerciseScan:{state:"reviewed"}});
       state.exercises.push(imported);
+      state.exercises.push({id:"generated-provenance", course:"parallel", prompt:"Write a new query.", explanation:"Use SELECT.",
+        answerOrigin:"generated", sourceType:"generated", provenance});
     })).res);
-    const saved = (await snapshot()).state.exercises.find(q => q.id === imported.id);
+    const updated = (await snapshot()).state;
+    const saved = updated.exercises.find(q => q.id === imported.id);
     assert.equal(saved.sourceDocumentId, imported.sourceDocumentId);
     assert.equal(saved.sourcePage, 3);
     assert.equal(saved.explanation, imported.explanation);
+    assert.equal(saved.answerOrigin, "source");
+    assert.deepEqual(updated.exercises.find(q => q.id === "generated-provenance").provenance, provenance);
+    assert.deepEqual(updated.courses.find(row => row.id === "parallel").memoryDecisions, {fixture:"accepted"});
+    assert.equal(updated.courses.find(row => row.id === "parallel").autoExercises, false);
+    assert.equal(updated.documents.find(row => row.id === imported.sourceDocumentId).exerciseScan.state, "reviewed");
+    const [chunks] = await pool.execute("SELECT page_number FROM document_chunks WHERE document_id=? ORDER BY chunk_index",
+      [first.id + ":" + imported.sourceDocumentId]);
+    assert.deepEqual(chunks.map(chunk => Number(chunk.page_number)), [1, 3]);
     pass((await change(state => {
       state.exercises.find(q => q.id === "q1").removedAt = Date.now();
       state.questions = [];

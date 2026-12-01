@@ -1,5 +1,5 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
-import {ChevronRight, FileText, LoaderCircle, MessageCircle, Upload} from "lucide-react";
+import {ArrowRight, Bookmark, BookOpen, ChevronRight, ClipboardList, Clock, Ellipsis, FileText, LoaderCircle, MessageCircle, Plus, RotateCcw, Upload} from "lucide-react";
 import {useLanguage} from "./language";
 import {PageHeading} from "./PageHeading";
 import {uid} from "./data";
@@ -305,37 +305,122 @@ export function ExerciseImport({user, ask, configure, initialFile, active, backg
   </form>;
 }
 
-export function PracticeLibrary({questions,history,historyQuestions,start,add,tab,setTab,saved,toggleSaved,edit,rename,remove}) {
-  const {t}=useLanguage();
-  const sets=new Map();
-  for(const q of questions){const key=q.setId||"examples";if(!sets.has(key)) sets.set(key,[]);sets.get(key).push(q);}
-  const selected=["History","Mistakes","My question bank"].includes(tab)?tab:"Practice";
-  function questionRow(q) {
-    return <div className="question-row" key={q.id}><button className="question-link" onClick={()=>start([q])}>{t(q.prompt)}</button>
-      <div className="exercise-row-actions">
-        <button className="setting-button" aria-pressed={saved.includes(q.id)} onClick={()=>toggleSaved(q.id)}>{t(saved.includes(q.id)?"Saved":"Save question")}</button>
-        <button className="setting-button" onClick={()=>edit(q)}>{t("Edit")}</button>
-        <button className="setting-button" onClick={()=>remove([q])}>{t("Delete")}</button>
-      </div></div>;
+function ExerciseActions({label, actions}) {
+  const item = useRef(null);
+  return <details className="practice-actions" ref={item} onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) item.current.open = false;
+  }} onKeyDown={event => {
+    if (event.key !== "Escape" || !item.current.open) return;
+    event.stopPropagation();
+    item.current.open = false;
+    item.current.querySelector("summary").focus();
+  }}>
+    <summary className="icon-btn" aria-label={label} title={label}><Ellipsis size={18} aria-hidden="true"/></summary>
+    <div className="practice-action-list">{actions.map(({text, run, danger}) =>
+      <button key={text} className={danger ? "is-danger" : undefined} type="button" onClick={() => {
+        item.current.open = false;
+        item.current.querySelector("summary").focus();
+        run();
+      }}>{text}</button>)}</div>
+  </details>;
+}
+
+const practiceSections = ["Practice", "Mistakes", "My question bank", "History"];
+
+export function PracticeLibrary({questions, history, historyQuestions, start, add, tab, setTab, saved, toggleSaved, edit, rename, remove, review, memory, ready, failed}) {
+  const {t} = useLanguage();
+  const sets = new Map();
+  for (const question of questions) {
+    const key = question.setId || "examples";
+    if (!sets.has(key)) sets.set(key, []);
+    sets.get(key).push(question);
   }
-  const latest=new Map();
-  for(const session of history) for(const r of [...session.results].reverse()) {
-    if(r.score!=null && !latest.has(r.id)) latest.set(r.id,r.score);
+  const selected = practiceSections.includes(tab) ? tab : "Practice";
+  const latest = new Map();
+  for (const session of history) for (const result of [...session.results].reverse()) {
+    if (result.score != null && !latest.has(result.id)) latest.set(result.id, result.score);
   }
-  const wrong=questions.filter(q=>latest.get(q.id)===0);
-  return <div className="page"><PageHeading title={t("Class exercises")}>
-    {(questions.length>0 || history.length>0) && <button className="btn primary" onClick={add}>{t("Add exercises")}</button>}</PageHeading>
-    {questions.length===0&&!history.length ? <div className="empty"><h2>{t("No exercises in this course yet")}</h2><p>{t("Upload exercise material or enter your first question.")}</p>
-    <button className="btn primary" onClick={add}>{t("Upload or enter exercises")}</button></div> : <>
-    <div className="tabs">{["Practice","History","Mistakes","My question bank"].map(key=><button key={key} aria-pressed={selected===key} className={selected===key?"active":""} onClick={()=>setTab(key)}>{t(key)}</button>)}</div>
-    {selected==="Practice" && [...sets.entries()].map(([id,items])=><section className="exercise-set" key={id}><div className="section-title"><div><h2>{items[0].setName||t("Collective communication")}</h2><small>{items.length} {t("questions")} · {id === "examples" ? t("Sample exercises") : items[0].source}</small></div><div className="exercise-row-actions">
-        <button className="setting-button" onClick={()=>rename(items)}>{t("Rename set")}</button>
-        <button className="setting-button" onClick={()=>remove(items, true)}>{t("Delete set")}</button>
-        <button className="btn primary" onClick={()=>start(items)}>{t("Start practice")}</button>
-      </div></div><details><summary>{t("View questions")}</summary>{items.map(questionRow)}</details></section>)}
-    {selected==="My question bank" && (questions.some(q=>saved.includes(q.id)) ? questions.filter(q=>saved.includes(q.id)).map(questionRow) : <p>{t("No saved questions yet.")}</p>)}
-    {selected==="History" && (history.length ? history.map(h=><details className="exercise-set" key={h.id}><summary>{h.date} · {h.results.length} {t("questions")} · {h.score===null?t("Unscored"):h.score+"%"}</summary>
-      {h.results.map((r,index)=>{const q=historyQuestions.find(item=>item.id===r.id);return <div key={index}><h3>{t(q?.prompt || r.id)}</h3>
-      <p>{t("Your answer")} · {t(q?.options?.[r.answer] ?? r.answer)}</p>{q?.explanation && <p>{t(q.explanation)}</p>}</div>;})}</details>) : <p>{t("Complete a session to see your history.")}</p>)}
-    {selected==="Mistakes" && (wrong.length ? wrong.map(q=><button key={q.id} className="question-link" onClick={()=>start([q])}>{t(q.prompt)}</button>) : <p>{t("No incorrect answers yet.")}</p>)}</>}</div>;
+  const wrong = questions.filter(question => latest.get(question.id) === 0);
+  const bank = questions.filter(question => saved.includes(question.id));
+  const historyById = new Map(historyQuestions.map(question => [question.id, question]));
+  const empty = (Icon, title, description) => <div className="empty">
+    <Icon size={25} aria-hidden="true"/>
+    <h2>{t(title)}</h2>
+    {description && <p>{t(description)}</p>}
+  </div>;
+  function questionRow(question) {
+    const bookmarked = saved.includes(question.id);
+    return <div className="practice-question-row" key={question.id}>
+      <button className="practice-question-link" type="button" onClick={() => start([question])}>
+        <span>{t(question.prompt)}</span><ChevronRight size={16} aria-hidden="true"/>
+      </button>
+      <button type="button" className="icon-btn practice-bookmark" aria-label={t("Save question")} title={t(bookmarked ? "Saved" : "Save question")}
+        aria-pressed={bookmarked} onClick={() => toggleSaved(question.id)}>
+        <Bookmark size={17} aria-hidden="true" fill={bookmarked ? "currentColor" : "none"}/>
+      </button>
+      <ExerciseActions label={t("Question options")} actions={[
+        {text:t("Edit"), run:() => edit(question)}, {text:t("Delete"), run:() => remove([question]), danger:true},
+      ]}/>
+    </div>;
+  }
+  return <div className="page practice-library">
+    <PageHeading title={t("Class exercises")}>
+      <button type="button" className="btn primary" onClick={add}><Plus size={18} aria-hidden="true"/>{t("Add exercises")}</button>
+    </PageHeading>
+    <nav className="tabs" aria-label={t("Practice sections")}>
+      {practiceSections.map(key => <button key={key} type="button" className={selected === key ? "active" : undefined}
+        aria-pressed={selected === key} onClick={() => setTab(key)}>{t(key)}</button>)}
+    </nav>
+    {selected === "Practice" && ready + failed > 0 && <button type="button" className="practice-review-entry" onClick={review}>
+      <span className="practice-item-icon"><FileText size={17} aria-hidden="true"/></span>
+      <span>{t(ready ? "Review uploaded exercises" : "Check failed exercise imports")}</span>
+      <span className="practice-count">{ready || failed}</span><ChevronRight size={17} aria-hidden="true"/>
+    </button>}
+    {selected === "Practice" && (sets.size ? <div className="practice-list">
+      {[...sets].map(([id, items]) => {
+        const title = items[0].setName || t("Collective communication");
+        const source = id === "examples" ? t("Sample exercises") : items[0].source;
+        return <section className="practice-set" key={id}>
+          <div className="practice-set-head">
+            <div className="row-main">
+              <ClipboardList size={20} aria-hidden="true"/>
+              <div><strong>{title}</strong>
+                <span>{t("{count} exercise questions", {count:items.length})}{source && source !== title && " · " + source}</span>
+              </div>
+            </div>
+            <button className="btn practice-start" type="button" onClick={() => start(items)}>{t("Start practice")}<ArrowRight size={15} aria-hidden="true"/></button>
+            <ExerciseActions label={t("Exercise set options")} actions={[
+              {text:t("Rename set"), run:() => rename(items)}, {text:t("Delete set"), run:() => remove(items, true), danger:true},
+            ]}/>
+          </div>
+          <details className="practice-disclosure">
+            <summary><ChevronRight size={15} aria-hidden="true"/>{t("View questions")}</summary>
+            <div className="practice-set-questions">{items.map(questionRow)}</div>
+          </details>
+        </section>;
+      })}
+    </div> : empty(BookOpen, "No exercises in this course yet", "Add questions or upload a document to get started."))}
+    {selected === "Mistakes" && <>
+      <div className="practice-section-tools"><button type="button" className="link" onClick={memory}>{t("Course learning memory")}<ChevronRight size={15} aria-hidden="true"/></button></div>
+      {wrong.length ? <div className="practice-list">{wrong.map(questionRow)}</div> : empty(RotateCcw, "No incorrect answers yet.")}
+    </>}
+    {selected === "My question bank" && (bank.length ? <div className="practice-list">{bank.map(questionRow)}</div> :
+      empty(Bookmark, "No saved questions yet.", "Save questions to find them here later."))}
+    {selected === "History" && (history.length ? <div className="practice-list">
+      {history.map(session => <details className="practice-history" key={session.id}>
+        <summary>
+          <span className="practice-item-icon"><Clock size={18} aria-hidden="true"/></span>
+          <span className="practice-set-title"><strong>{session.date}</strong><small>{t("{count} exercise questions", {count:session.results.length})}</small></span>
+          <span className="practice-count">{session.score == null ? t("Unscored") : session.score + "%"}</span>
+          <ChevronRight className="practice-history-chevron" size={17} aria-hidden="true"/>
+        </summary>
+        <ol className="practice-results">{session.results.map((result, index) => {
+          const question = historyById.get(result.id);
+          return <li key={index}><strong>{t(question?.prompt || result.id)}</strong>
+            <p>{t("Your answer")} · {t(question?.options?.[result.answer] ?? result.answer)}</p>
+            {question?.explanation && <p>{t(question.explanation)}</p>}</li>;
+        })}</ol>
+      </details>)}
+    </div> : empty(Clock, "No practice history yet.", "Complete a session to see your history."))}
+  </div>;
 }

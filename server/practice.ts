@@ -1,9 +1,11 @@
-import { derived, mapById, requireValue, time } from "./values.mjs";
+import type { AddProjectedRow, CourseItem, KnowledgeItem, ProjectedRow, SameCourse, WorkspaceState } from "./workspace-types.ts";
+import { derived, mapById, requireValue, time } from "./values.ts";
 
-export function projectPractice(s, user, now, add, courses, concepts, same) {
+export function projectPractice(s: WorkspaceState, user: string, now: number, add: AddProjectedRow,
+  courses: Map<string, CourseItem>, concepts: Map<string, KnowledgeItem>, same: SameCourse) {
   const questions = mapById(s.exercises || []);
   const knownSets = new Map();
-  function collection(course, set, name, kind) {
+  function collection(course: string, set: string, name: string, kind: string) {
     const id = derived("collection", course, set);
     if (!knownSets.has(id)) {
       add("question_collections", {
@@ -18,7 +20,8 @@ export function projectPractice(s, user, now, add, courses, concepts, same) {
     return id;
   }
   for (const [index, q] of [...questions.values()].entries()) {
-    requireValue(courses.has(q.course), "题目所在课程不存在");
+    const course = courses.get(q.course);
+    requireValue(course, "题目所在课程不存在");
     add("questions", {
       question_id: q.id,
       course_id: q.course,
@@ -29,8 +32,8 @@ export function projectPractice(s, user, now, add, courses, concepts, same) {
       options_json: q.options || null,
       created_at: time(q.createdAt, now),
       updated_at: time(q.updatedAt, q.createdAt ?? now),
-      deleted_at: q.removedAt ? time(q.removedAt) : courses.get(q.course).trash
-        ? time(courses.get(q.course).deletedAt, courses.get(q.course).updatedAt ?? now)
+      deleted_at: q.removedAt ? time(q.removedAt) : course.trash
+        ? time(course.deletedAt, course.updatedAt ?? now)
         : null,
     });
     const sid = derived("question-source", q.id);
@@ -49,6 +52,7 @@ export function projectPractice(s, user, now, add, courses, concepts, same) {
       source_type: fromDoc ? "document" : q.sourceType || "manual",
       page_number: q.sourcePage || null,
       source_text: q.source || null,
+      ui_meta: {provenance:q.provenance, answerOrigin:q.answerOrigin},
     });
     if (q.answer != null || q.explanation) {
       const aid = derived("answer", q.id);
@@ -76,7 +80,7 @@ export function projectPractice(s, user, now, add, courses, concepts, same) {
       add("collection_memberships", { collection_id: saved, question_id: q.id, sort_order: index });
     }
   }
-  const mistakes = new Map();
+  const mistakes = new Map<string, ProjectedRow>();
   for (const p of [...(s.practice || [])].sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))) {
     const end = time(p.updatedAt, now);
     requireValue(courses.has(p.course), "练习课程不存在");

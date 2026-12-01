@@ -45,7 +45,7 @@ export function BackgroundTasks({tasks, notice, dismissNotice, openTask, dismiss
             <span><strong>{task.name}</strong><small>{t(task.message, task.params)}</small></span>
             {task.unread && <i aria-hidden="true"/>}
           </button>
-          {task.state !== "running" && task.kind === "document" &&
+          {task.state !== "running" && ["document","scan"].includes(task.kind) &&
             <button type="button" className="icon-btn" aria-label={t("Clear task for {name}", {name:task.name})} onClick={() => dismissTask(task)}><X size={14}/></button>}
         </li>;
       })}</ul>

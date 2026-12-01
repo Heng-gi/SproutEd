@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {canUsePrivateModels, modelAddresses} from "../server/model-network.mjs";
+import {canUsePrivateModels, modelAddresses} from "../server/model-network.ts";
 
 test("a custom public model resolves directly without endpoint registration", async () => {
   const url = new URL("https://custom-models.example.test/compatible-mode/v1");

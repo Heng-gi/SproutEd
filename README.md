@@ -1,43 +1,26 @@
 # AILearner · 个人学习助手
 
-AILearner 是一个课程学习助手。阅读课件时可以选中原文提问，再从高亮处找回相关对话。前端使用 React，后端使用 Node.js，课程、问答和练习记录保存在 MySQL。界面支持中文和英文。
+AILearner 是一个课程学习助手。阅读课件时可以选中原文提问，再从高亮处找回相关对话。前端使用 React，后端使用 Node.js 和 TypeScript。数据存储和向量检索使用 PostgreSQL + pgvector。界面支持中文和英文。
 
-[产品原型设计](docs/design.md) · [后端启动与联调](docs/后端联调.md) · [36 张表的建表 SQL](db/schema.sql) · [AI 设置与课程检索数据库变更说明](docs/ai-database-migration.md)
+[产品原型设计](docs/design.md) · [Docker 自托管](docs/self-hosting.md) · [开发与联调](docs/后端联调.md) · [36 张表的建表 SQL](db/postgres/001_initial.sql) · [AI 设置与课程检索数据库变更说明](docs/ai-database-migration.md)
 
 **升级或修改数据库前，请先阅读 [数据库变更说明](docs/ai-database-migration.md)。** 开发者如需新增、修改或删除表、字段、索引或约束，须在同一提交中更新该说明，写清改动内容、对已有数据的影响及迁移和回退步骤。
 
 ## 部署和启动
 
-**首次部署要先安装依赖、启动 MySQL 并构建前端。** 这些准备完成后，只要 MySQL 正在运行，日常重启应用就可以直接执行 `npm start`。以下命令在包含 `package.json` 的 `learning-assistant` 目录执行。需要 Node.js 22.13 或以上版本，推荐 Node.js 24。
+### Docker 自托管（新部署）
 
-### 首次部署（Docker Compose 启动 MySQL）
-
-先启动 Docker。如果还没有 `.env`，用以下对应命令复制配置：
-
-```powershell
-# Windows PowerShell
-Copy-Item .env.example .env
-```
+在 `learning-assistant` 目录把 `.env.example` 复制为 `.env`，填写 `POSTGRES_PASSWORD`，然后运行：
 
 ```sh
-# macOS 和 Linux
-cp .env.example .env
+docker compose up -d --build --wait
 ```
 
-在 `.env` 中为 `MYSQL_PASSWORD` 设置密码，然后依次运行：
+打开 [本机学习空间](http://127.0.0.1:4175/) 创建账号。Compose 同时启动应用和 PostgreSQL，自动初始化 pgvector，分别持久化数据库、上传文件和加密密钥。应用镜像已包含 LibreOffice。备份和端口设置见 [Docker 自托管指南](docs/self-hosting.md)。
 
-```sh
-docker compose up -d --wait
-npm ci
-npm run build
-npm start
-```
+### 在宿主机安装 Office 预览依赖
 
-打开 [本机学习空间](http://127.0.0.1:4175/)，首次使用点「创建账号」。可用 [健康检查](http://127.0.0.1:4175/api/health) 确认应用能连接 MySQL。已有 MySQL 8.4 时，可以直接在 `.env` 填写项目数据库的连接信息，跳过 Docker 命令。应用在首次连接时创建所需表。[已有数据库和局域网部署说明](docs/后端联调.md)
-
-### 安装 Office 预览依赖
-
-LibreOffice 只需装在**运行 Node.js 后端的机器或容器**。浏览器用户无需安装。项目的 Docker Compose 只启动 MySQL。如果后端运行在宿主机，请在宿主机安装 LibreOffice。
+LibreOffice 只需装在**运行 Node.js 后端的机器或容器**。浏览器用户无需安装。宿主机开发时在宿主机安装 LibreOffice，自托管应用镜像已包含它。
 
 - **Windows** 从官网下载并安装 LibreOffice。安装在默认位置时可用下方命令确认。[LibreOffice 下载](https://www.libreoffice.org/download/) [Windows 命令行说明](https://help.libreoffice.org/latest/en-GB/text/shared/guide/start_parameters.html?System=WIN)
 - **macOS** 从官网下载，将 LibreOffice 放入「应用程序」。[LibreOffice 下载](https://www.libreoffice.org/download/)
@@ -74,9 +57,9 @@ Office 文档上传后在后台排队生成分页预览。大型课件首次生�
 
 ### 日常重启和更新
 
-- **只重启应用**　MySQL 正在运行时执行 `npm start`。若 Docker 中的 MySQL 已停止，先运行 `docker compose up -d --wait`。
-- **更新代码**　依赖变化后运行 `npm ci`，再运行 `npm run build` 和 `npm start`。
-- **开发**　MySQL 就绪后运行 `npm run dev`，使用终端显示的地址。
+- **重启**　运行 `docker compose restart app`。
+- **更新**　运行 `docker compose up -d --build --wait`，沿用原有数据卷。
+- **开发**　按照 [开发与联调](docs/后端联调.md) 启动独立的 PostgreSQL 开发库。
 - **离线看原型**　双击 `preview.html`。记录保存在当前浏览器。运行 `npm run preview:build` 可重新生成单文件。
 
 ## 页面与操作
@@ -108,7 +91,8 @@ Office 文档上传后在后台排队生成分页预览。大型课件首次生�
 - 登录版按账号保存 AI 模型配置，API 密钥加密存放。备份数据库时请单独安全备份数据目录下的 `session.key`，默认路径为 `.local/session.key`。
 - 输入框加号可以选择各课程的文档或添加本地附件，每条消息最多 4 份。本地附件仅保存在对话中，其他课程的资料以文字摘录随消息保存。模型会收到文档文字摘录。
 - 高亮按文档和页码或对话和消息保存，并记录原文和起止位置。
-- 历史对话支持按关键词、消息时间、课程和知识点检索。向量索引、学习画像自动出题和自动更新课程总结仍待实现。
+- 历史对话支持按关键词、消息时间、课程和知识点检索。课程文档可开启混合检索，也可用已配置的聊天模型更新课程摘要。
+- 上传课程文档后自动检测题目，审核后加入课堂练习。通过「添加练习 → 个性化出题」可用自然语言描述想练的题目，或请 AI 查找官方题源。联网题源需要配置 Brave Search。
 - 回收站展示 30 天规则；原型不运行自动过期清理，不提供永久删除。
 - ZIP 包含结构化 JSON，不包含上传文档二进制。
 - 右上角可切换中英文，设置的“外观”可更改侧栏选中色。登录版将阅读字号和主题色随账号保存，界面语言保存在当前浏览器。
@@ -126,6 +110,6 @@ Office 文档上传后在后台排队生成分页预览。大型课件首次生�
 
 ## 验证
 
-`npm test` 检查前端逻辑和静态演示包；`npm run test:db` 通过 HTTP 调用后端，并核对真实 MySQL 中的关联、进度、成绩和账号隔离。原型视觉记录见 `qa/` 与 `design-qa.md`。
+`npm test` 检查前端逻辑和静态演示包；`npm run test:db` 通过 HTTP 调用后端，在所选数据库中核对关联、进度、成绩、账号隔离和混合检索。 `npm run typecheck:server` 单独检查 TypeScript 后端。原型视觉记录见 `qa/` 与 `design-qa.md`。
 
 模型连接、默认模型和 RAG 参数的操作说明与数据库字段映射见 [AI 模型与 RAG 配置](docs/ai-settings.md)。

@@ -1,19 +1,47 @@
+name: ailearner-selfhost
+
 services:
-  mysql:
-    image: mysql:8.4
+  app:
+    build: .
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      MYSQL_DATABASE: ailearner
-      MYSQL_USER: ailearner
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ailearner
+      POSTGRES_USER: ailearner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      AILEARNER_AI_ALLOW_PRIVATE_NETWORK: ${AILEARNER_AI_ALLOW_PRIVATE_NETWORK:-0}
+      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
+    ports:
+      - "${AILEARNER_BIND:-127.0.0.1}:${AILEARNER_PORT:-4175}:4175"
+    volumes:
+      - ailearner-files:/var/lib/ailearner
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4175/api/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      start_period: 20s
+      retries: 6
+    restart: unless-stopped
+
+  postgres:
+    image: pgvector/pgvector:0.8.2-pg17
+    environment:
+      POSTGRES_DB: ailearner
+      POSTGRES_USER: ailearner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ailearner-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ailearner", "-d", "ailearner"]
       interval: 3s
       timeout: 3s
-      retries: 40
-    ports:
-      - "127.0.0.1:${MYSQL_PORT:-33072}:3306"
-    volumes:
-      - ailearner-mysql:/var/lib/mysql
+      start_period: 10s
+      retries: 30
+    restart: unless-stopped
+
 volumes:
-  ailearner-mysql:
+  ailearner-files:
+  ailearner-postgres:

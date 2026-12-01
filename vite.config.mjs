@@ -21,8 +21,8 @@ export default defineConfig({
   }, {
     name:"ailearner-api",
     async configureServer(server) {
-      const {connectDatabase}=await import("./server/database.mjs");
-      const {createApi}=await import("./server/api.mjs");
+      const {connectDatabase}=await import("./server/connection.ts");
+      const {createApi}=await import("./server/api.ts");
       let service;
       server.middlewares.use(async (req,res,next)=>{
         if(!req.url.startsWith("/api/")) return next();
@@ -34,7 +34,7 @@ export default defineConfig({
           return (await service)(req,res);
         } catch {
           res.writeHead(503,{"Content-Type":"application/json"});
-          res.end(JSON.stringify({error:"无法连接项目 MySQL，请检查数据库连接。"}));
+          res.end(JSON.stringify({error:"无法连接项目数据库，请检查数据库连接。"}));
         }
       });
     },

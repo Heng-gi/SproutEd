@@ -54,7 +54,7 @@ test("scroll updates coalesce and an unacknowledged write is retried intact", as
   assert.equal(packets.length, 3);
   assert.equal(packets[2].version, 2);
   assert.equal(packets[2].changes[0].set.page, 5);
-  // Reload after MySQL committed the retry but before the next response reached the tab.
+  // Reload after the database committed the retry but before the next response reached the tab.
   const restored = new WorkspaceClient(
     "student",
     { version: 3, lastMutation: packets[2].mutation, state: stateAt(5) },

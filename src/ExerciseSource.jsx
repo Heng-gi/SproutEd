@@ -70,16 +70,16 @@ export function PracticeSource({doc, page, load, open}) {
       <h2>{t("Source material")}</h2>
       <span title={doc.name}>{doc.name}</span>
     </header>
-    {file && <SourcePreview file={file} name={doc.name} type={doc.type} page={page} initialZoom={100} open={value => open(doc.id,value)}/>}
+    {file && <SourcePreview file={file} name={doc.name} type={doc.type} page={page} initialZoom={open ? 100 : 70} open={open && (value => open(doc.id,value))}/>}
     {visual && !file && <div className="practice-source-status">
       <p role={error ? "alert" : "status"}>{t(error || "Preparing the document preview…")}</p>
-      {error && <button className="icon-btn" type="button" onClick={() => open(doc.id, page)}
+      {error && open && <button className="icon-btn" type="button" onClick={() => open(doc.id, page)}
         aria-label={t("Open source document")} title={t("Open source document")}><ArrowUpRight size={18}/></button>}
     </div>}
     {!visual && <div className="exercise-source-preview">
-      {doc.text && <pre className="exercise-source-text">{doc.text}</pre>}
-      <button className="icon-btn" type="button" onClick={() => open(doc.id, page)}
-        aria-label={t("Open source document")} title={t("Open source document")}><ArrowUpRight size={18}/></button>
+      {doc.text && <pre className="exercise-source-text">{open ? doc.text : doc.text.slice(0, 16000)}</pre>}
+      {open && <button className="icon-btn" type="button" onClick={() => open(doc.id, page)}
+        aria-label={t("Open source document")} title={t("Open source document")}><ArrowUpRight size={18}/></button>}
     </div>}
   </aside>;
 }

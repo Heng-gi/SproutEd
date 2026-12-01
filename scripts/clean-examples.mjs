@@ -1,5 +1,5 @@
-import { connectDatabase } from "../server/database.mjs";
-import { cleanAccountExamples } from "../server/example-cleanup.mjs";
+import { connectDatabase } from "../server/database.ts";
+import { cleanAccountExamples } from "../server/example-cleanup.ts";
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length && !["--dry-run", "--apply"].includes(args[0])))

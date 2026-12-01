@@ -1,21 +1,22 @@
+import type { ChatItem, RecentVisit, StoredRow, StoredTables, WorkspaceItem, WorkspaceMessage, WorkspaceState } from "./workspace-types.ts";
 import { seed } from "../src/data.js";
-import { mapById, millis, derived } from "./values.mjs";
+import { mapById, millis, derived } from "./values.ts";
 
-const status = (row) => ({
+const status = (row: StoredRow) => ({
   ...(row.archived_at && { archived: true, archivedAt: millis(row.archived_at) }),
   ...(row.deleted_at && { trash: true, deletedAt: millis(row.deleted_at) }),
 });
-const by = (items, key) => new Map(items.map((row) => [row[key], row]));
-const grouped = (items, key) => {
-  const map = new Map();
+const by = (items: StoredRow[], key: string) => new Map<string, StoredRow>(items.map(row => [row[key], row]));
+const grouped = (items: StoredRow[], key: string) => {
+  const map = new Map<string, StoredRow[]>();
   for (const row of items) {
     if (!map.has(row[key])) map.set(row[key], []);
-    map.get(row[key]).push(row);
+    map.get(row[key])!.push(row);
   }
-  return (id) => map.get(id) || [];
+  return (id: string) => map.get(id) || [];
 };
-export function workspace(t, preferences) {
-  const s = {
+export function workspace(t: StoredTables, preferences: unknown): WorkspaceState {
+  const s: WorkspaceState = {
     courses: [],
     documents: [],
     chats: [],
@@ -33,7 +34,7 @@ export function workspace(t, preferences) {
     settings: preferences || structuredClone(seed.settings),
   };
   const coursesById = by(t.courses, "course_id");
-  const inCourse = (row) => !row.deleted_at || row.deleted_at === coursesById.get(row.course_id)?.deleted_at;
+  const inCourse = (row: StoredRow) => !row.deleted_at || row.deleted_at === coursesById.get(row.course_id)?.deleted_at;
   const folders = by(t.folders, "folder_id"),
     progress = by(t.document_read_progress, "document_id");
   const chunks = grouped(t.document_chunks, "document_id");
@@ -54,11 +55,11 @@ export function workspace(t, preferences) {
       .filter((f) => f.course_id === row.course_id && inCourse(f) && f.name !== "Uncategorized")
       .map((f) => f.name);
   }
-  const order = (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+  const order = (a: WorkspaceItem, b: WorkspaceItem) => Number(a.createdAt) - Number(b.createdAt) || a.id.localeCompare(b.id);
   s.courses.sort(order);
   for (const row of t.documents) {
     const p = progress.get(row.document_id),
-      folder = folders.get(row.folder_id);
+      folder = folders.get(row.folder_id)!;
     const text = chunks(row.document_id)
       .sort((a, b) => a.chunk_index - b.chunk_index)
       .map((r) => r.content)
@@ -96,7 +97,7 @@ export function workspace(t, preferences) {
     messages = grouped(t.messages, "conversation_id");
   const parts = grouped(t.message_parts, "message_id"),
     refs = grouped(t.message_references, "message_id");
-  function anchor(row) {
+  function anchor(row: StoredRow) {
     const m = messageById.get(row.message_id),
       thread = m && primary.get(m.conversation_id);
     return {
@@ -127,7 +128,7 @@ export function workspace(t, preferences) {
   for (const c of t.conversations) {
     const { draft, ...meta } = c.ui_meta || {};
     if (draft) s.drafts[c.conversation_id] = draft;
-    const chat = {
+    const chat: ChatItem = {
       id: c.conversation_id,
       course: c.course_id,
       title: c.title || "",
@@ -139,9 +140,9 @@ export function workspace(t, preferences) {
       ...status(c),
       messages: [],
     };
-    if (origins.has(chat.id)) chat.originHighlightId = origins.get(chat.id).highlight_id;
+    if (origins.has(chat.id)) chat.originHighlightId = origins.get(chat.id)!.highlight_id;
     for (const m of messages(chat.id).sort((a, b) => a.seq - b.seq)) {
-      const message = {
+      const message: WorkspaceMessage = {
         id: m.message_id,
         role: m.role,
         text: m.content || "",
@@ -209,7 +210,7 @@ export function workspace(t, preferences) {
     s.lastOpened.document = { id: recent.last_document_id, at: millis(recent.document_opened_at) };
   if (recent?.last_conversation_id)
     s.lastOpened.conversation = { id: recent.last_conversation_id, at: millis(recent.conversation_opened_at) };
-  const visits = [];
+  const visits: RecentVisit[] = [];
   for (const c of s.chats)
     if (c.lastOpenedAt && !c.trash && !c.archived)
       visits.push({ course: c.course, chat: c.id, doc: c.doc, time: c.lastOpenedAt });
@@ -221,12 +222,12 @@ export function workspace(t, preferences) {
     if (d) visits.push({ course: d.course, doc: d.id, chat: null, time: s.lastOpened.document.at });
   }
   if (s.lastOpened.conversation) {
-    const c = s.chats.find((c) => c.id === s.lastOpened.conversation.id);
+    const c = s.chats.find((c) => c.id === s.lastOpened.conversation?.id);
     if (c) visits.push({ course: c.course, doc: c.doc, chat: c.id, time: s.lastOpened.conversation.at });
   }
   const seen = new Set();
   s.recent = visits
-    .sort((a, b) => b.time - a.time || Number(!!b.chat) - Number(!!a.chat))
+    .sort((a, b) => Number(b.time) - Number(a.time) || Number(!!b.chat) - Number(!!a.chat))
     .filter((r) => {
       const key = r.chat ? "chat/" + r.chat : "doc/" + r.doc;
       if (seen.has(key)) return false;
@@ -246,7 +247,7 @@ export function workspace(t, preferences) {
     const src = source(id).find((r) => r.source_id === derived("question-source", id)) || source(id)[0];
     const sets = memberships(id)
       .map((m) => collections.get(m.collection_id))
-      .filter(Boolean);
+      .filter(c => c !== undefined);
     if (inCourse(q) && sets.some((c) => c.description === "saved")) s.questions.push(id);
     const set = sets.find((c) => c.description?.startsWith("set/"));
     const knowledgeIds = qk(id).map((k) => k.knowledge_id);
@@ -262,6 +263,8 @@ export function workspace(t, preferences) {
       explanation: a?.explanation || "",
       source: src?.source_text || "",
       sourceType: src?.source_type || "manual",
+      ...(src?.ui_meta?.provenance && {provenance:src.ui_meta.provenance}),
+      ...(src?.ui_meta?.answerOrigin && {answerOrigin:src.ui_meta.answerOrigin}),
       setId: set?.description.slice(4) || "examples",
       setName: set?.name || "Collective communication",
       knowledgeIds,
@@ -300,11 +303,11 @@ export function workspace(t, preferences) {
       title: p.title,
       startedAt: millis(p.started_at),
       updatedAt: end,
-      date: new Date(end).toLocaleDateString("zh-CN"),
+      date: new Date(Number(end)).toLocaleDateString("zh-CN"),
       results,
       score: scores.length ? Math.round(scores.reduce((n, r) => n + r.score, 0) / scores.length) : null,
     });
   }
-  s.practice.sort((a, b) => b.updatedAt - a.updatedAt);
+  s.practice.sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt));
   return s;
 }

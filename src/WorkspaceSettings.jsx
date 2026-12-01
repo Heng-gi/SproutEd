@@ -60,7 +60,7 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
           onReady={returnToQuestion}/>
       </>;
       case "Privacy & data": return <>
-        <p className="settings-note">{t(connected ? "Your course data is stored in MySQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
+        <p className="settings-note">{t(connected ? "Your course data is stored in PostgreSQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
         <Row label={t("Workspace export")}>
           <button className="setting-button" onClick={exportData}><Download size={16}/>{t("Export ZIP + JSON")}</button>
         </Row>

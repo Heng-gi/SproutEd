@@ -1,7 +1,8 @@
-import { derived, mapById, requireValue, time } from "./values.mjs";
+import type { AddProjectedRow, ChatItem, ProjectedRow, ProjectedTables, SameCourse, WorkspaceItem, WorkspaceState, WorkspaceTable } from "./workspace-types.ts";
+import { derived, mapById, requireValue, time } from "./values.ts";
 import { seed } from "../src/data.js";
 import { importLegacyPractice } from "../src/legacyPractice.js";
-import { projectPractice } from "./practice.mjs";
+import { projectPractice } from "./practice.ts";
 
 export const keys = {
   courses: "course_id",
@@ -38,21 +39,25 @@ export const keys = {
   document_read_progress: "user_id document_id",
   user_recent_state: "user_id",
 };
-export const tableNames = Object.keys(keys);
-const rowKey = (table, row) => JSON.stringify(keys[table].split(" ").map((key) => row[key]));
-const jsonMeta = (item, fields) =>
-  Object.fromEntries(fields.filter((key) => item[key] != null).map((key) => [key, item[key]]));
+export const tableNames = Object.keys(keys) as WorkspaceTable[];
+export const emptyProjection = () => Object.fromEntries(tableNames.map(name => [name, new Map()])) as ProjectedTables;
+const rowKey = (table: WorkspaceTable, row: ProjectedRow) => JSON.stringify(keys[table].split(" ").map((key) => row[key]));
+const jsonMeta = (item: object, fields: string[]) => {
+  const data = item as Record<string, unknown>;
+  return Object.fromEntries(fields.filter(key => data[key] != null).map(key => [key, data[key]]));
+};
 const batches = ["trashBatch", "archivedBatch"];
-export function prepareSeed(input = seed, now = Date.now()) {
-  const s = structuredClone(input);
+export function prepareSeed(input: unknown = seed, now = Date.now()): WorkspaceState {
+  const s = structuredClone(input) as WorkspaceState;
+  const {exercises: priorExercises} = (s || {});
   requireValue(
     s &&
       Array.isArray(s.courses) &&
       s.courses.length &&
-      ["documents", "chats", "highlights", "knowledge"].every((key) => Array.isArray(s[key])),
+      (["documents", "chats", "highlights", "knowledge"] as const).every((key) => Array.isArray(s[key])),
     "旧工作区缺少课程或学习记录",
   );
-  s.settings = { ...seed.settings, ...s.settings };
+  s.settings = { ...seed.settings, ...(s.settings as object) };
   const empty = new Map(
     s.chats.filter((c) => Array.isArray(c.messages) && c.messages.length === 0).map((c) => [c.id, c.parent]),
   );
@@ -60,23 +65,23 @@ export function prepareSeed(input = seed, now = Date.now()) {
     s.chats = s.chats.filter((c) => !empty.has(c.id));
     for (const chat of s.chats) {
       const visited = new Set();
-      while (empty.has(chat.parent) && !visited.has(chat.parent)) {
+      while (chat.parent && empty.has(chat.parent) && !visited.has(chat.parent)) {
         visited.add(chat.parent);
         chat.parent = empty.get(chat.parent) || null;
       }
     }
-    s.highlights = s.highlights.filter((h) => !empty.has(h.chat));
+    s.highlights = s.highlights.filter((h) => !h.chat || !empty.has(h.chat));
     for (const h of s.highlights) h.chats = (h.chats || []).filter((id) => !empty.has(id));
     for (const k of s.knowledge) k.chats = (k.chats || []).filter((id) => !empty.has(id));
-    for (const v of s.recent || []) if (empty.has(v.chat)) v.chat = null;
-    if (empty.has(s.lastOpened?.conversation?.id)) delete s.lastOpened.conversation;
+    for (const v of s.recent || []) if (v.chat && empty.has(v.chat)) v.chat = null;
+    if (s.lastOpened?.conversation?.id && empty.has(s.lastOpened.conversation.id)) delete s.lastOpened.conversation;
   }
   s.folderNames ||= {};
   for (const c of s.courses)
     s.folderNames[c.id] ||= [
       ...new Set(
         [...(s.folders || []), ...s.documents.filter((d) => d.course === c.id).map((d) => d.folder)].filter(
-          (n) => n && n !== "Uncategorized",
+          (n): n is string => !!n && n !== "Uncategorized",
         ),
       ),
     ];
@@ -85,8 +90,8 @@ export function prepareSeed(input = seed, now = Date.now()) {
   s.summaries ||= {};
   s.questions ||= [];
   s.practice ||= [];
-  if (!Array.isArray(input.exercises)) importLegacyPractice(s);
-  for (const field of ["courses", "documents", "chats", "knowledge", "exercises"]) {
+  if (!Array.isArray(priorExercises)) importLegacyPractice(s);
+  for (const field of ["courses", "documents", "chats", "knowledge", "exercises"] as const) {
     for (const item of s[field]) {
       item.createdAt ??= item.updatedAt || now;
       item.updatedAt ??= item.createdAt;
@@ -101,7 +106,7 @@ export function prepareSeed(input = seed, now = Date.now()) {
   for (const h of s.highlights) h.createdAt ??= now;
   for (const d of s.documents) {
     if (d.demo) d.initialPage ??= d.page || 1;
-    else if (d.page > 1 && !d.lastReadAt) {
+    else if ((d.page ?? 0) > 1 && !d.lastReadAt) {
       d.lastReadAt = d.updatedAt || now;
       d.position = { ...d.position, page: d.page, visited: true };
     }
@@ -116,36 +121,34 @@ export function prepareSeed(input = seed, now = Date.now()) {
     const d = s.recent?.find((r) => r.doc),
       c = s.recent?.find((r) => r.chat);
     s.lastOpened = {
-      document: d && { id: d.doc, at: d.time || now },
-      conversation: c && { id: c.chat, at: c.time || now },
+      document: d?.doc ? { id: d.doc, at: d.time || now } : undefined,
+      conversation: c?.chat ? { id: c.chat, at: c.time || now } : undefined,
     };
   }
   return s;
 }
 
-export function project(s, user, now) {
-  const rows = Object.fromEntries(tableNames.map((name) => [name, new Map()]));
-  function add(table, row) {
-    rows[table].set(rowKey(table, row), row);
-  }
+export function project(s: WorkspaceState, user: string, now: number): ProjectedTables {
+  const rows = emptyProjection();
+  const add: AddProjectedRow = (table, row) => { rows[table].set(rowKey(table, row), row); };
   const courses = mapById(s.courses),
     docs = mapById(s.documents),
     chats = mapById(s.chats),
     marks = mapById(s.highlights),
     concepts = mapById(s.knowledge);
-  function same(course, other, label) {
+  const same: SameCourse = (course, other, label) => {
     requireValue(!!other && other.course === course, label + "必须属于同一门课");
-  }
-  const getMessage = (c, index) => {
-    const m = c?.messages[index];
-    return m ? m.id || derived("message", c.id, index) : null;
   };
-  const stamp = (obj) => time(obj.createdAt ?? obj.updatedAt, now);
-  const dates = (obj) => ({
+  const getMessage = (c: ChatItem | undefined, index?: number) => {
+    const m = index == null ? undefined : c?.messages[index];
+    return c && m ? m.id || derived("message", c.id, index) : null;
+  };
+  const stamp = (obj: WorkspaceItem) => time(obj.createdAt ?? obj.updatedAt, now);
+  const dates = (obj: WorkspaceItem) => ({
     archived_at: obj.archived ? time(obj.archivedAt, obj.updatedAt ?? now) : null,
     deleted_at: obj.trash ? time(obj.deletedAt, obj.updatedAt ?? now) : null,
   });
-  const folderId = (course, name) => derived("folder", course, name);
+  const folderId = (course: string, name: string) => derived("folder", course, name);
   for (const c of courses.values()) {
     requireValue(typeof c.name === "string" && c.name.trim(), "课程名称不能为空");
     add("courses", {
@@ -157,7 +160,7 @@ export function project(s, user, now) {
       created_at: stamp(c),
       updated_at: time(c.updatedAt, now),
       ...dates(c),
-      ui_meta: { ...jsonMeta(c, batches), summaries: s.summaries?.[c.id] || [] },
+      ui_meta: { ...jsonMeta(c, [...batches, "memoryEnabled", "memoryDecisions", "autoExercises"]), summaries: s.summaries?.[c.id] || [] },
     });
     for (const name of new Set(["Uncategorized", ...(s.folderNames?.[c.id] || [])])) {
       requireValue(typeof name === "string" && name.trim(), "文件夹名称不能为空");
@@ -188,27 +191,36 @@ export function project(s, user, now) {
         "opened",
         "openedAt",
         "knowledgeGenerated",
+        "autoKnowledgePending",
         "knowledgeSuggestions",
         "ignoredKnowledge",
+        "exerciseScan",
+        "pageStarts",
         "updatedAt",
       ]),
     });
     const text = d.text || "";
-    for (let start = 0, i = 0; start < text.length; i++) {
-      let end = Math.min(start + 3000, text.length);
-      if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end++;
+    const pageStarts = Array.isArray(d.pageStarts) ? d.pageStarts : [];
+    requireValue(pageStarts.every((row, i) => row && Number.isSafeInteger(row.page) && row.page > 0 &&
+      Number.isSafeInteger(row.start) && row.start >= 0 && row.start < text.length &&
+      (!i || row.start > pageStarts[i - 1].start)), "文档页位置无效");
+    for (let start = 0, i = 0, page = -1; start < text.length; i++) {
+      if (pageStarts[page + 1]?.start === start) page++;
+      const limit = pageStarts[page + 1]?.start ?? text.length;
+      let end = Math.min(start + 3000, limit);
+      if (end < limit && /[\uD800-\uDBFF]/.test(text[end - 1])) end++;
       add("document_chunks", {
         chunk_id: derived("chunk", d.id, i),
         document_id: d.id,
         chunk_index: i,
         content: text.slice(start, end),
         position_data: { start },
-        page_number: null,
-        slide_number: null,
+        page_number: pageStarts[page]?.page ?? null,
+        slide_number: /^PPTX?$/i.test(d.type) ? pageStarts[page]?.page ?? null : null,
       });
       start = end;
     }
-    if (!d.trash && !courses.get(d.course).trash && (d.lastReadAt || d.position?.visited)) {
+    if (!d.trash && !courses.get(d.course)!.trash && (d.lastReadAt || d.position?.visited)) {
       const page = d.page ?? 1;
       requireValue(d.position?.page == null || d.position.page === page, "阅读位置与页码不一致");
       const position = { ...(d.position || {}), page };
@@ -229,8 +241,8 @@ export function project(s, user, now) {
       });
     }
   }
-  const documentLinks = new Map();
-  function linkDocument(c, id, type) {
+  const documentLinks = new Map<string, ProjectedRow>();
+  function linkDocument(c: ChatItem, id: string, type: "primary" | "context" | "reference") {
     same(c.course, docs.get(id), "对话与文档");
     const k = JSON.stringify([c.id, id]);
     if (!documentLinks.has(k) || type === "primary")
@@ -247,7 +259,7 @@ export function project(s, user, now) {
       updated_at: time(c.updatedAt, now),
       ...dates(c),
       ui_meta: {
-        ...jsonMeta(c, [...batches, "ignoredKnowledge", "lastOpenedAt"]),
+        ...jsonMeta(c, [...batches, "ignoredKnowledge", "lastOpenedAt", "knowledgeId", "branchSummary"]),
         draft: s.drafts?.[c.id] || null,
       },
     });
@@ -255,7 +267,7 @@ export function project(s, user, now) {
     if (c.parent) {
       same(c.course, chats.get(c.parent), "父子对话");
       const seen = new Set([c.id]);
-      for (let p = c.parent; p; p = chats.get(p)?.parent) {
+      for (let p: string | null | undefined = c.parent; p; p = chats.get(p)?.parent) {
         requireValue(!seen.has(p), "对话树存在循环");
         seen.add(p);
       }
@@ -294,16 +306,17 @@ export function project(s, user, now) {
           highlight_id: null,
           source_document_id: ref.doc,
           source_message_id: null,
-          text_snapshot: docs.get(ref.doc).name,
+          text_snapshot: docs.get(ref.doc)!.name,
           position_data: { kind: "source", page: ref.page, seq: j },
         });
       }
       for (const [j, ref] of (m.refs || []).entries()) {
-        const source = ref.chat ? chats.get(ref.chat) : docs.get(ref.doc);
+        const thread = ref.chat ? chats.get(ref.chat) : undefined;
+        const source = ref.chat ? thread : ref.doc ? docs.get(ref.doc) : undefined;
         if (source) same(c.course, source, "消息引用");
-        const mark = marks.get(ref.id);
+        const mark = ref.id ? marks.get(ref.id) : undefined;
         if (mark) {
-          const anchor = mark.chat ? chats.get(mark.chat) : docs.get(mark.doc);
+          const anchor = mark.chat ? chats.get(mark.chat) : mark.doc ? docs.get(mark.doc) : undefined;
           same(c.course, anchor, "被引用的高亮");
           requireValue(
             mark.chat
@@ -315,14 +328,14 @@ export function project(s, user, now) {
         add("message_references", {
           reference_id: derived("ref", id, j),
           message_id: id,
-          highlight_id: marks.has(ref.id) ? ref.id : null,
+          highlight_id: mark ? ref.id : null,
           source_document_id: !ref.chat && source ? ref.doc : null,
-          source_message_id: ref.chat ? getMessage(source, ref.messageIndex) : null,
+          source_message_id: ref.chat ? getMessage(thread, ref.messageIndex) : null,
           text_snapshot: ref.text,
           position_data: {
             kind: "quote",
             seq: j,
-            ...jsonMeta(ref, ["id", "page", "start", "end", "prefix", "suffix", "wholeMessage"]),
+            ...jsonMeta(ref, ["id", "page", "start", "end", "prefix", "suffix", "wholeMessage", "renderedAnchor"]),
           },
         });
       }
@@ -330,11 +343,12 @@ export function project(s, user, now) {
   }
   for (const row of documentLinks.values()) add("conversation_documents", row);
   for (const h of marks.values()) {
-    const source = h.chat ? chats.get(h.chat) : docs.get(h.doc);
+    const thread = h.chat ? chats.get(h.chat) : undefined;
+    const source = h.chat ? thread : h.doc ? docs.get(h.doc) : undefined;
     requireValue(source, "高亮来源不存在");
     let sourceIndex = h.messageIndex;
-    if (h.chat && sourceIndex == null) sourceIndex = source.messages.findIndex((m) => m.text.includes(h.text));
-    const mid = h.chat ? getMessage(source, sourceIndex) : null;
+    if (thread && sourceIndex == null) sourceIndex = thread.messages.findIndex((m) => m.text.includes(h.text));
+    const mid = h.chat ? getMessage(thread, sourceIndex) : null;
     requireValue(!h.chat || mid, "高亮引用的消息不存在");
     add("highlights", {
       highlight_id: h.id,
@@ -342,7 +356,7 @@ export function project(s, user, now) {
       message_id: mid,
       page_number: h.page || null,
       text_snapshot: h.text,
-      position_data: jsonMeta(h, ["start", "end", "prefix", "suffix", "manual", "wholeMessage"]),
+      position_data: jsonMeta(h, ["start", "end", "prefix", "suffix", "manual", "wholeMessage", "renderedAnchor"]),
       color: h.color || null,
       created_at: stamp(h),
       deleted_at: null,
@@ -363,7 +377,7 @@ export function project(s, user, now) {
         course_id: source.course,
         title: h.text.slice(0, 200),
         content: h.note,
-        deleted_at: dates(courses.get(source.course)).deleted_at,
+        deleted_at: dates(courses.get(source.course)!).deleted_at,
       });
       add("note_highlights", { note_id: note, highlight_id: h.id, relation_type: "source" });
       if (h.chat) add("note_conversations", { note_id: note, conversation_id: h.chat, relation_type: "source" });
@@ -404,8 +418,8 @@ export function project(s, user, now) {
   }
   projectPractice(s, user, now, add, courses, concepts, same);
   const { document, conversation } = s.lastOpened || {};
-  const visible = (obj) =>
-    obj && !obj.trash && !obj.archived && !courses.get(obj.course)?.trash && !courses.get(obj.course)?.archived;
+  const visible = <T extends {course: string; trash?: boolean; archived?: boolean}>(obj: T | undefined): obj is T =>
+    !!obj && !obj.trash && !obj.archived && !courses.get(obj.course)?.trash && !courses.get(obj.course)?.archived;
   const d = document && docs.get(document.id),
     c = conversation && chats.get(conversation.id);
   requireValue(!document || d, "最近文档不存在");
@@ -414,8 +428,8 @@ export function project(s, user, now) {
     user_id: user,
     last_document_id: visible(d) ? d.id : null,
     last_conversation_id: visible(c) ? c.id : null,
-    document_opened_at: visible(d) ? time(document.at, now) : null,
-    conversation_opened_at: visible(c) ? time(conversation.at, now) : null,
+    document_opened_at: visible(d) ? time(document?.at, now) : null,
+    conversation_opened_at: visible(c) ? time(conversation?.at, now) : null,
   });
   return rows;
 }

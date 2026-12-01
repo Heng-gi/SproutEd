@@ -1,20 +1,26 @@
+import type { PreviewOptions, PreviewResponse } from "./api-contracts.ts";
+
+type PublishPreview = (work: () => Promise<void>) => Promise<void>;
+type PreviewJob = {target: string; started: boolean; run: () => Promise<string>};
+type PreviewResult = {file?: string; status?: PreviewResponse["status"]};
+
 import {execFile} from "node:child_process";
 import {randomUUID} from "node:crypto";
 import {access, copyFile, mkdir, mkdtemp, open, rename, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
-import {ApiError} from "./values.mjs";
+import {ApiError, errorCode} from "./values.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const formats = new Set(["DOC", "DOCX", "PPT", "PPTX"]);
-export const officePreviewPath = original => path.join(path.dirname(original), "." + path.basename(original) + ".preview.pdf");
-const active = new Map();
-const waiting = [];
-const failures = new Map();
+export const officePreviewPath = (original: string) => path.join(path.dirname(original), "." + path.basename(original) + ".preview.pdf");
+const active = new Map<string, PreviewJob>();
+const waiting: PreviewJob[] = [];
+const failures = new Map<string, {error: unknown; until: number}>();
 let running = 0;
 
-export const usesOfficePreview = type => formats.has(type);
+export const usesOfficePreview = (type: unknown): type is string => typeof type === "string" && formats.has(type);
 
 async function converterPath() {
   if (process.env.AILEARNER_SOFFICE) return process.env.AILEARNER_SOFFICE;
@@ -26,8 +32,8 @@ async function converterPath() {
   return program;
 }
 
-function runConverter(executable, args, cwd) {
-  return new Promise((resolve, reject) => {
+function runConverter(executable: string, args: string[], cwd: string) {
+  return new Promise<string>((resolve, reject) => {
     let timedOut = false;
     const child = execFile(executable, args, {maxBuffer:128 * 1024, windowsHide:true, cwd, timeout:185000}, (error, stdout, stderr) => {
       clearTimeout(timer);
@@ -46,7 +52,7 @@ function runConverter(executable, args, cwd) {
   });
 }
 
-async function convert(original, type, target, publish) {
+async function convert(original: string, type: string, target: string, publish: PublishPreview) {
   const scratch = await mkdtemp(path.join(tmpdir(), "ail-office-"));
   const profile = path.join(scratch, "profile");
   const input = path.join(scratch, "document." + type.toLowerCase());
@@ -55,7 +61,7 @@ async function convert(original, type, target, publish) {
   try {
     try { await copyFile(original, input); }
     catch (error) {
-      if (error.code === "ENOENT") throw new ApiError(404, "The original document file is missing.");
+      if (errorCode(error) === "ENOENT") throw new ApiError(404, "The original document file is missing.");
       throw error;
     }
     await mkdir(path.join(profile, "user"), {recursive:true});
@@ -93,11 +99,11 @@ async function convert(original, type, target, publish) {
 
 function runNext() {
   if (running >= 2 || !waiting.length) return;
-  const job = waiting.shift();
+  const job = waiting.shift()!;
   running++;
   job.started = true;
   void job.run().catch(error => {
-    if (failures.size >= 64) failures.delete(failures.keys().next().value);
+    if (failures.size >= 64) failures.delete(failures.keys().next().value!);
     failures.set(job.target, {error, until:Date.now() + 5 * 60 * 1000});
   }).finally(() => {
     active.delete(job.target);
@@ -106,14 +112,15 @@ function runNext() {
   });
 }
 
-export async function officePreview(original, type, publish, {retry = false, warm = false} = {}) {
+export async function officePreview(original: string, type: string, publish: PublishPreview,
+  {retry = false, warm = false}: PreviewOptions = {}): Promise<PreviewResult> {
   if (!formats.has(type)) throw new ApiError(415, "This format does not use an Office preview.");
   const target = officePreviewPath(original);
   if (await access(target).then(() => true, () => false)) return {file:target};
   let job = active.get(target);
   if (!job) {
     const failure = failures.get(target);
-    if (!retry && failure?.until > Date.now()) throw failure.error;
+    if (!retry && failure && failure.until > Date.now()) throw failure.error;
     if (waiting.length >= 16) {
       if (warm) return {};
       throw new ApiError(503, "The document reader is busy. Try again in a moment.");

@@ -1,96 +1,14 @@
-import mysql from "mysql2/promise";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { mkdir, readFile } from "node:fs/promises";
+import type { SqlExecutor } from "./database-types.ts";
+import type { ProjectedRow, ProjectedTables, StoredRow, StoredTables, WorkspaceTable } from "./workspace-types.ts";
 import { isDeepStrictEqual } from "node:util";
-import { keys, tableNames } from "./records.mjs";
-import { validKey, requireValue } from "./values.mjs";
-import { migrateUsernames } from "./usernames.mjs";
+import { keys, tableNames } from "./records.ts";
+import { validKey, requireValue } from "./values.ts";
 
-export const root = fileURLToPath(new URL("../", import.meta.url));
-export const dataDirectory = process.env.AILEARNER_DATA_DIR || path.join(root, ".local");
-export async function connectDatabase() {
-  await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
-  let config;
-  if (process.env.MYSQL_URL) {
-    const url = new URL(process.env.MYSQL_URL);
-    if (url.protocol !== "mysql:") throw new Error("MYSQL_URL 需要以 mysql:// 开头");
-    config = {
-      host: url.hostname,
-      port: Number(url.port || 3306),
-      user: decodeURIComponent(url.username),
-      password: decodeURIComponent(url.password),
-      database: decodeURIComponent(url.pathname.slice(1)),
-    };
-  } else if (process.env.MYSQL_HOST) {
-    config = {
-      host: process.env.MYSQL_HOST,
-      port: Number(process.env.MYSQL_PORT || 3306),
-      user: process.env.MYSQL_USER || "ailearner",
-      password: process.env.MYSQL_PASSWORD,
-      database: process.env.MYSQL_DATABASE || "ailearner",
-    };
-  } else {
-    const conf = JSON.parse(
-      await readFile(path.join(dataDirectory, "mysql-local.json"), "utf8").catch(() => {
-        throw new Error("请先运行 npm run db:local，或在 .env 中配置已有的 MySQL。");
-      }),
-    );
-    config = {
-      socketPath: path.join(dataDirectory, "mysql.sock"),
-      user: "ailearner",
-      password: conf.password,
-      database: process.env.MYSQL_DATABASE || "ailearner",
-    };
-  }
-  const pool = mysql.createPool({
-    ...config,
-    connectionLimit: 6,
-    dateStrings: true,
-    timezone: "Z",
-    charset: "utf8mb4",
-    decimalNumbers: true,
-  });
-  pool.on("connection", (conn) => conn.query("SET SESSION time_zone = '+00:00'"));
-  try {
-    const ddl = await readFile(path.join(root, "db", "schema.sql"), "utf8");
-    const conn = await pool.getConnection();
-    try {
-      const [[lock]] = await conn.query("SELECT GET_LOCK(CONCAT(DATABASE(),'.schema'),30) acquired");
-      if (lock.acquired !== 1) throw new Error("数据库初始化正忙，请重试");
-      for (const sql of ddl
-        .split(/;\s*(?:\n|$)/)
-        .map((s) => s.trim())
-        .filter(Boolean))
-        await conn.query(sql);
-      await migrateUsernames(conn);
-    } finally {
-      await conn.query("SELECT RELEASE_LOCK(CONCAT(DATABASE(),'.schema'))");
-      conn.release();
-    }
-  } catch (e) {
-    await pool.end();
-    throw e;
-  }
-  return pool;
-}
-export async function transaction(pool, fn) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    const result = await fn(conn);
-    await conn.commit();
-    return result;
-  } catch (e) {
-    await conn.rollback();
-    throw e;
-  } finally {
-    conn.release();
-  }
-}
+export { connectDatabase, dataDirectory, root, transaction } from "./connection.ts";
+
 const userFields = new Set(["user_id", "owner_id", "created_by", "uploader_id"]);
-const scoped = (col) => col.endsWith("_id") && !userFields.has(col) && col !== "model_id";
-function sqlValue(user, col, val) {
+const scoped = (col: string) => col.endsWith("_id") && !userFields.has(col) && col !== "model_id";
+function sqlValue(user: string, col: string, val: unknown) {
   if (val == null) return null;
   if (scoped(col)) {
     requireValue(validKey(val), "数据编号无效");
@@ -102,14 +20,14 @@ function sqlValue(user, col, val) {
   }
   return typeof val === "object" ? JSON.stringify(val) : val;
 }
-function workspaceScope(table, user) {
+function workspaceScope(table: WorkspaceTable, user: string) {
   const key = keys[table].split(" ")[0];
   return userFields.has(key)
     ? { clause: key + " = ?", value: user }
     : { clause: key + " LIKE ?", value: user + ":%" };
 }
 
-export async function removeWorkspace(conn, user) {
+export async function removeWorkspace(conn: SqlExecutor, user: string) {
   // Replies can point to other messages in the same batch. Release that self-reference first.
   const messages = workspaceScope("messages", user);
   await conn.execute("UPDATE messages SET parent_message_id=NULL WHERE " + messages.clause +
@@ -120,11 +38,11 @@ export async function removeWorkspace(conn, user) {
   }
 }
 
-export async function readTables(conn, user) {
-  const tables = {};
+export async function readTables(conn: SqlExecutor, user: string): Promise<StoredTables> {
+  const tables = {} as StoredTables;
   for (const table of tableNames) {
     const { clause, value } = workspaceScope(table, user);
-    const [rows] = await conn.execute(
+    const [rows] = await conn.execute<StoredRow>(
       "SELECT * FROM " + table + " WHERE " + clause, [value],
     );
     for (const row of rows)
@@ -146,11 +64,11 @@ const softTables = new Set([
   "questions",
   "practice_sessions",
 ]);
-function where(table, user, row) {
+function where(table: WorkspaceTable, user: string, row: ProjectedRow) {
   const pk = keys[table].split(" ");
   return { clause: pk.map((k) => k + "=?").join(" AND "), values: pk.map((k) => sqlValue(user, k, row[k])) };
 }
-async function writeRow(conn, user, table, row, previous) {
+async function writeRow(conn: SqlExecutor, user: string, table: WorkspaceTable, row: ProjectedRow, previous?: ProjectedRow) {
   const fields = Object.keys(row),
     pk = keys[table].split(" ");
   if (previous) {
@@ -183,8 +101,8 @@ async function writeRow(conn, user, table, row, previous) {
     );
   }
 }
-export async function writeChanges(conn, user, before, after) {
-  const pendingSoft = [];
+export async function writeChanges(conn: SqlExecutor, user: string, before: ProjectedTables, after: ProjectedTables) {
+  const pendingSoft: [WorkspaceTable, ReturnType<typeof where>][] = [];
   for (const table of [...tableNames].reverse()) {
     for (const [id, row] of before[table])
       if (!after[table].has(id)) {
@@ -197,7 +115,7 @@ export async function writeChanges(conn, user, before, after) {
   for (const [table, type] of [
     ["conversation_documents", "primary"],
     ["conversation_highlights", "origin"],
-  ]) {
+  ] as const) {
     for (const [id, old] of before[table]) {
       const next = after[table].get(id);
       if (old.relation_type === type && next && next.relation_type !== type)
@@ -210,7 +128,7 @@ export async function writeChanges(conn, user, before, after) {
       if (!isDeepStrictEqual(old, row)) await writeRow(conn, user, table, row, old);
     }
   for (const [table, match] of pendingSoft)
-    await conn.execute("UPDATE " + table + " SET deleted_at=UTC_TIMESTAMP(3) WHERE " + match.clause, match.values);
+    await conn.execute("UPDATE " + table + " SET deleted_at=CURRENT_TIMESTAMP(3) WHERE " + match.clause, match.values);
 }
 
 const purgeReferences = {
@@ -223,13 +141,13 @@ const purgeReferences = {
   knowledge_id:"knowledge_points", source_knowledge_id:"knowledge_points", target_knowledge_id:"knowledge_points",
   question_id:"questions", source_id:"question_sources", answer_id:"question_answers",
   collection_id:"question_collections", session_id:"practice_sessions", latest_attempt_id:"question_attempts",
-};
+} as const satisfies Record<string, WorkspaceTable>;
 
-export async function writePurge(conn, user, tables, before, after) {
-  const idOf = (table, row) => JSON.stringify(keys[table].split(" ").map(key => row[key]));
+export async function writePurge(conn: SqlExecutor, user: string, tables: StoredTables, before: ProjectedTables, after: ProjectedTables) {
+  const idOf = (table: WorkspaceTable, row: ProjectedRow) => JSON.stringify(keys[table].split(" ").map(key => row[key]));
   const removed = Object.fromEntries(tableNames.map(table => [
     table, new Set([...before[table].keys()].filter(id => !after[table].has(id))),
-  ]));
+  ])) as Record<WorkspaceTable, Set<string>>;
   // Old tombstones can still reference a record even when the workspace no longer shows them.
   let changed;
   do {
