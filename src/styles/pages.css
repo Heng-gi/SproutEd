@@ -1936,6 +1936,7 @@
 
 .exercise-source-viewport {
   overflow: auto;
+  scrollbar-gutter: stable;
   max-height: min(265px, 39vh);
   background: var(--surface);
   border-radius: var(--radius-sm);

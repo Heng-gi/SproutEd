@@ -3,7 +3,7 @@ import {knowledgeIsAvailable} from "./itemRecovery";
 import {api} from "./workspaceClient";
 import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal, X} from "lucide-react";
 import {useLanguage} from "./language";
-import {documentContext} from "./studyContext";
+import {findDocumentMatch} from "./studyContext";
 
 const groups = [
   ["courses", "Courses", Folder], ["documents", "Documents", FileText],
@@ -48,16 +48,8 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
     const courseIds = new Set(courses.map(course => course.id));
     for (const item of db.documents) {
       if (!courseIds.has(item.course) || item.trash || (!archived && item.archived) || (scope && scope !== item.course)) continue;
-      const text = normalize(documentContext(item));
-      const offset = text.indexOf(term);
-      if (offset < 0) continue;
-      const start = Math.max(0, offset - 25);
-      const end = Math.min(text.length, offset + Math.max(85, term.length));
-      // Normalization can change offsets, so only use original text when lengths align.
-      const original = documentContext(item);
-      const snippet = (original.length === text.length ? original : text).slice(start, end).replace(/\s+/g, " ");
-      const page = original.length === text.length ? item.pageStarts?.findLast(row => row.start <= offset)?.page : undefined;
-      hits.set(item.id, {snippet:(start ? "…" : "") + snippet + (end < text.length ? "…" : ""), page});
+      const hit = findDocumentMatch(item, term);
+      if (hit) hits.set(item.id, hit);
     }
     return hits;
   }, [db.documents, db.courses, term, type, invalidRange, archived, scope]);

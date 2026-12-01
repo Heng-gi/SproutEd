@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {highlightChoicesById, highlightSegments} from "../src/highlights.js";
-import {excerpt, linkKnowledge, matchingKnowledge, messageAttachment, parseKnowledge} from "../src/studyContext.js";
+import {excerpt, findDocumentMatch, linkKnowledge, matchingKnowledge, messageAttachment, parseKnowledge} from "../src/studyContext.js";
 
 test("attachments retain a library reference only within their own course", () => {
   const source = {id:"sql", name:"SQL.txt", course:"databases", text:"Relational algebra"};
@@ -58,4 +58,17 @@ test("document excerpts are bounded and include material from across the documen
   const sample = excerpt("a".repeat(200) + "b".repeat(200) + "c".repeat(200), 100);
   assert.ok(sample.length <= 100);
   for (const text of ["aaa", "bbb", "ccc"]) assert.ok(sample.includes(text));
+});
+
+test("full-text document search locates the exact page even when earlier pages contain NFKC-expanding characters", () => {
+  const p1 = "第Ⅳ章 数据库概论\n";
+  const p2 = "第二页 事务与并发\n";
+  const p3 = "第三页 索引结构 B+树 详解";
+  const doc = {
+    text: p1 + p2 + p3,
+    pageStarts: [{page:1, start:0}, {page:2, start:p1.length}, {page:3, start:p1.length + p2.length}],
+  };
+  const hit = findDocumentMatch(doc, "B+树");
+  assert.equal(hit?.page, 3);
+  assert.ok(hit?.snippet.includes("B+树"));
 });

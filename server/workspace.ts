@@ -39,7 +39,7 @@ export function workspace(t: StoredTables, preferences: unknown): WorkspaceState
     progress = by(t.document_read_progress, "document_id");
   const chunks = grouped(t.document_chunks, "document_id");
   for (const row of t.courses) {
-    const { summaries = [], ...meta } = row.ui_meta || {};
+    const { summaries = [], activeFolders, ...meta } = row.ui_meta || {};
     s.summaries[row.course_id] = summaries;
     s.courses.push({
       id: row.course_id,
@@ -51,8 +51,10 @@ export function workspace(t: StoredTables, preferences: unknown): WorkspaceState
       ...meta,
       ...status(row),
     });
+    const allowedFolders = Array.isArray(activeFolders) ? new Set(activeFolders) : null;
     s.folderNames[row.course_id] = t.folders
-      .filter((f) => f.course_id === row.course_id && inCourse(f) && f.name !== "Uncategorized")
+      .filter((f) => f.course_id === row.course_id && f.name !== "Uncategorized" &&
+        (allowedFolders ? allowedFolders.has(f.name) : inCourse(f)))
       .map((f) => f.name);
   }
   const order = (a: WorkspaceItem, b: WorkspaceItem) => Number(a.createdAt) - Number(b.createdAt) || a.id.localeCompare(b.id);

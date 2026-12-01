@@ -1009,5 +1009,9 @@
   "Topics to review": "待复习薄弱项",
   "Fit view": "适应画布",
   "Reset layout": "重置布局",
-  "Graph controls": "图谱视图控制"
+  "Graph controls": "图谱视图控制",
+  "Margin notes": "页边追问与批注",
+  "Show margin notes": "展开页边追问与批注",
+  "Hide margin notes": "收起页边追问与批注",
+  "Follow-ups on this passage": "这段的追问"
 }

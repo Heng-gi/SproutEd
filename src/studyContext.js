@@ -91,6 +91,33 @@ export function documentContext(document) {
   return topics[document.id] || "";
 }
 
+export function findDocumentMatch(item, query) {
+  const normalize = value => String(value || "").normalize("NFKC").toLowerCase();
+  const term = normalize(String(query || "").trim());
+  if (!term) return null;
+  const original = documentContext(item);
+  if (!original) return null;
+  const makeSnippet = (source, normalized, offset) => {
+    const start = Math.max(0, offset - 25);
+    const end = Math.min(normalized.length, offset + Math.max(85, term.length));
+    const base = source.length === normalized.length ? source : normalized;
+    return (start ? "…" : "") + base.slice(start, end).replace(/\s+/g, " ") + (end < normalized.length ? "…" : "");
+  };
+  const starts = Array.isArray(item?.pageStarts) ? item.pageStarts : [];
+  for (let i = 0; i < starts.length; i++) {
+    const row = starts[i];
+    const slice = original.slice(row.start, starts[i + 1]?.start ?? original.length);
+    const normalized = normalize(slice);
+    const offset = normalized.indexOf(term);
+    if (offset >= 0) return { page: row.page, snippet: makeSnippet(slice, normalized, offset) };
+  }
+  const normalized = normalize(original);
+  const offset = normalized.indexOf(term);
+  if (offset < 0) return null;
+  const page = original.length === normalized.length ? starts.findLast(row => row.start <= offset)?.page : undefined;
+  return { page, snippet: makeSnippet(original, normalized, offset) };
+}
+
 async function documentStorage(id, file) {
   const database = await new Promise((resolve, reject) => {
     const request = indexedDB.open("ailearner-document-files", 1);

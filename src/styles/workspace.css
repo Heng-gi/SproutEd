@@ -1456,6 +1456,181 @@ dialog > label.attachment-course {
 }
 
 /* Focus Modes & Slide-Over History Drawer */
+.icon-btn.is-toggled {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
+/* Zotero-Style Margin Annotations Rail (Wide / Maximized Reading & Chat) */
+.margin-stage {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: clamp(18px, 2.4vw, 32px);
+  width: min(1140px, 100%);
+  margin: 0 auto;
+}
+
+.margin-stage-main {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 790px;
+}
+
+.margin-stage-chat {
+  padding-inline: clamp(16px, 2.5vw, 30px);
+}
+
+.margin-stage-chat .messages {
+  padding-inline: 0;
+  max-width: none;
+}
+
+.margin-notes-rail {
+  position: relative;
+  width: clamp(230px, 24vw, 296px);
+  flex: 0 0 auto;
+}
+
+.margin-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  padding: 12px 14px 13px 15px;
+  border-inline-start: 2.5px solid #e2b83e;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  background: color-mix(in srgb, var(--bg) 92%, var(--surface));
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.16s var(--ease), background-color 0.16s var(--ease), box-shadow 0.16s var(--ease);
+}
+
+.margin-card:hover {
+  background: var(--bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.margin-card-note {
+  border-inline-start-color: var(--annotation-line);
+}
+
+.margin-card-combined {
+  border-inline-start-color: var(--annotation-line);
+}
+
+.margin-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  font-weight: 650;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.margin-card-head svg {
+  color: var(--brand);
+}
+
+.margin-card-note .margin-card-head svg {
+  color: var(--annotation-line);
+}
+
+.margin-card-head b {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 0.6875rem;
+}
+
+.margin-note-box {
+  display: block;
+  width: 100%;
+  text-align: start;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--annotation-fill) 32%, var(--bg));
+  margin-bottom: 8px;
+}
+
+.margin-note-box:last-child {
+  margin-bottom: 0;
+}
+
+.margin-note-box p {
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.margin-chat-list {
+  display: grid;
+  gap: 8px;
+}
+
+.margin-chat-entry {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  text-align: start;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.margin-chat-entry + .margin-chat-entry {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  padding-top: 10px;
+}
+
+.margin-chat-entry:hover {
+  background: var(--brand-soft);
+}
+
+.margin-chat-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.margin-chat-title strong {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.margin-chat-title svg {
+  color: var(--brand);
+  flex-shrink: 0;
+}
+
+.margin-chat-quote {
+  font-size: 0.78125rem;
+  color: var(--muted);
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.margin-chat-reply {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+mark.is-margin-hover {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
 .focus-document .chat-panel,
 .focus-document .splitter,
 .focus-chat .reader-panel,

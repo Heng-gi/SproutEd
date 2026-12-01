@@ -138,6 +138,7 @@ import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./Learni
 import { CourseTicketCard } from "./components/CourseTicketCard";
 import { FileTypeBadge } from "./components/FileTypeBadge";
 import { KnowledgeGraph } from "./components/KnowledgeGraph";
+import { MarginAnnotations } from "./components/MarginAnnotations";
 import {ExerciseSource, PracticeSource} from "./ExerciseSource";
 import {BackgroundTasks} from "./BackgroundTasks";
 import { WorkspaceSearch } from "./WorkspaceSearch";
@@ -155,7 +156,7 @@ import { readExercisePages } from "./exerciseFiles";
 import { extractExercises } from "./exerciseAI";
 import { MessageMarkdown } from "./MessageMarkdown.jsx";
 import { branchAncestors, branchContext, recentTranscript, courseDocumentIds, courseMemory, weaknessCandidates,
-  tutorMemory, deriveLearningMemory, profileFields, courseLearningEvidence } from "./learningMemory";
+  tutorMemory, deriveLearningMemory, profileFields, courseLearningEvidence, learnerProfile } from "./learningMemory";
 import { CourseMemoryEvidence } from "./LearningMemoryPanel";
 import { PracticeStudio } from "./PracticeStudio";
 import { pageIndex, structureImportedQuestion, uniqueExerciseDrafts } from "./practiceAutomation";
@@ -300,9 +301,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     [history, H] = useState(false),
     [zoom, Z] = useState(100),
     [pageJump, setPageJump] = useState(0),
+    [splitPct, setSplitPct] = useState(50),
+    [readerMarginPref, setReaderMarginPref] = useState(null),
+    [chatMarginPref, setChatMarginPref] = useState(null),
     [focus, SFocus] = useState("split"),
     [mobile, SM] = useState("document"),
     [running, setRunning] = useState({});
+  const splitBandRef = useRef("mid");
   const [quick, SQuick] = useState([]),
     [quickDraft, SQD] = useState(""),
     [tab, ST] = useState("Practice"),
@@ -355,6 +360,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const busy = Boolean(running[chatId]);
   const scrollPositions = useRef({});
   const pdfReady = useRef(null);
+  const readerPane = useRef(null);
   const chatPane = useRef(null);
   const followReply = useRef(null);
   const [jump, setJump] = useState(null);
@@ -2260,6 +2266,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       questions:db.exercises.filter(q => q.course === course.id && !q.removedAt),
       concepts:db.knowledge.filter(k => k.course === course.id && knowledgeIsAvailable(db, k)).map(k => display(k, "name")),
       memory:courseMemory(db, course).map(row => row.label),
+      profile:learnerProfile(db.settings),
+      learningNotes:course.memoryEnabled === false ? "" : course.learningNotes || "",
       ask:requestChatModel,
       search:client ? async (query, signal) => (await api("questions/search",
         {...jsonOptions("POST", {query, language}), signal}, client.user)).results : undefined,
@@ -2454,6 +2462,35 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       if (child) openChat(child.id);
       else newChat(node.doc, node.id, tr("New follow-up"));
     }
+    const readerMarginMarks = parent
+      ? db.highlights.filter((h) => h.chat === parent.id)
+      : isPagedDocument(doc?.type) && !doc.demo
+        ? allDocumentMarks
+        : documentMarks;
+    const chatMarginMarks = chat ? db.highlights.filter((h) => h.chat === chat.id) : [];
+    const hasMarginItems = (list) =>
+      list.some((m) => Boolean(m.note?.trim()) || (highlightChoices.get(m.id) || []).some((c) => c.chat));
+    const readerHasMargin = hasMarginItems(readerMarginMarks);
+    const chatHasMargin = hasMarginItems(chatMarginMarks);
+    const readerAutoMargin = focus === "document" || (focus === "split" && splitPct > 56);
+    const chatAutoMargin = focus === "chat" || (focus === "split" && splitPct < 44);
+    const readerMarginOpen = readerHasMargin && (readerMarginPref ?? readerAutoMargin);
+    const chatMarginOpen = chatHasMargin && (chatMarginPref ?? chatAutoMargin);
+    const updateSplit = (nextPct) => {
+      const clamped = Math.max(30, Math.min(70, Math.round(nextPct)));
+      split.current?.style.setProperty("--split", clamped + "%");
+      const nextBand = clamped > 56 ? "left" : clamped < 44 ? "right" : "mid";
+      if (splitBandRef.current !== nextBand) {
+        splitBandRef.current = nextBand;
+        setReaderMarginPref(null);
+        setChatMarginPref(null);
+      }
+      setSplitPct(clamped);
+    };
+    const openMarginChat = (targetChat, mark) => {
+      openCitedChat(targetChat, mark);
+      SFocus("split");
+    };
     return (
       <div className={"workspace focus-" + focus + " mobile-" + mobile} data-motion={motion}>
         <div className="workspace-path">
@@ -2494,7 +2531,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             {tr("Conversation")}
           </button>
         </div>
-        <div className="split-workspace" ref={split}>
+        <div className="split-workspace" ref={split} style={{ "--split": splitPct + "%" }}>
           <section className="reader-panel">
             <div className="panel-head">
               {parent ? <PeerTabs nodes={siblingsOf(parent)} current={parent} onChoose={chooseParent}/> : <span>{doc?.name || tr("Sources")}</span>}
@@ -2520,6 +2557,15 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                     </select>
                   </label>}
                 </div>}
+                {readerHasMargin && (
+                  <IB
+                    name="Quote"
+                    label={tr(readerMarginOpen ? "Hide margin notes" : "Show margin notes")}
+                    aria-pressed={readerMarginOpen}
+                    className={"icon-btn" + (readerMarginOpen ? " is-toggled" : "")}
+                    onClick={() => setReaderMarginPref(!readerMarginOpen)}
+                  />
+                )}
                 <IB
                   name="ListTree"
                   disabled={!doc || !!parent} label={tr("Document outline")}
@@ -2528,20 +2574,37 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                 <IB
                   name={focus === "document" ? "Minimize2" : "Maximize2"}
                   label={tr("Maximize source panel")}
-                  onClick={() =>
-                    SFocus(focus === "document" ? "split" : "document")
-                  }
+                  onClick={() => {
+                    setReaderMarginPref(null);
+                    setChatMarginPref(null);
+                    SFocus(focus === "document" ? "split" : "document");
+                  }}
                 />
               </div>
             </div>
             {parent ? knowledgeStrip(parent, "chats") : knowledgeStrip(doc, "documents")}
             <div
               className="reader-scroll"
+              ref={readerPane}
               data-scroll-key={parent?.id || (doc && isPagedDocument(doc.type) && !doc.demo ? doc.id + ":pdf" : doc?.id + ":" + doc?.page)}
               onScroll={rememberScroll}
               key={`${docId}-${doc?.demo ? doc.page : "pdf"}-${parent?.id || "doc"}`}
             >
-              {parent ? messages(parent) : paper()}
+              {readerMarginOpen ? (
+                <div className={"margin-stage" + (parent ? " margin-stage-chat" : "")}>
+                  <div className="margin-stage-main">{parent ? messages(parent) : paper()}</div>
+                  <MarginAnnotations
+                    containerRef={readerPane}
+                    marks={readerMarginMarks}
+                    choicesById={highlightChoices}
+                    onOpenChat={openMarginChat}
+                    onOpenHighlight={openHighlight}
+                    visible
+                  />
+                </div>
+              ) : (
+                parent ? messages(parent) : paper()
+              )}
             </div>
             {!parent && doc && (doc.demo || uploadedFiles[doc.id] || doc.text || (client && (isPagedDocument(doc.type) || isImageDocument(doc.type)))) && (
               <ReaderControls page={doc.page} pages={(doc.demo || (isPagedDocument(doc.type) && uploadedFiles[doc.id])) ? doc.pages : 0}
@@ -2561,14 +2624,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             onKeyDown={(e) => {
               if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
                 e.preventDefault();
-                const n =
-                  parseInt(
-                    split.current.style.getPropertyValue("--split") || "50",
-                  ) + (e.key === "ArrowLeft" ? -5 : 5);
-                split.current.style.setProperty(
-                  "--split",
-                  Math.max(30, Math.min(70, n)) + "%",
-                );
+                updateSplit(splitPct + (e.key === "ArrowLeft" ? -5 : 5));
               }
             }}
             onPointerDown={(e) => {
@@ -2576,13 +2632,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               const target = e.currentTarget;
               const move = (ev) => {
                 const r = split.current.getBoundingClientRect();
-                split.current.style.setProperty(
-                  "--split",
-                  Math.max(
-                    30,
-                    Math.min(70, ((ev.clientX - r.left) / r.width) * 100),
-                  ) + "%",
-                );
+                updateSplit(((ev.clientX - r.left) / r.width) * 100);
               };
               const end = () => {
                 target.removeEventListener("pointermove", move);
@@ -2601,6 +2651,15 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                 else C(node.id);
               }}/>
               <div>
+                {chatHasMargin && (
+                  <IB
+                    name="Quote"
+                    label={tr(chatMarginOpen ? "Hide margin notes" : "Show margin notes")}
+                    aria-pressed={chatMarginOpen}
+                    className={"icon-btn" + (chatMarginOpen ? " is-toggled" : "")}
+                    onClick={() => setChatMarginPref(!chatMarginOpen)}
+                  />
+                )}
                 <IB
                   name="History"
                   label={tr("All conversations")}
@@ -2614,14 +2673,34 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                 <IB
                   name={focus === "chat" ? "Minimize2" : "Maximize2"}
                   label={tr("Maximize conversation")}
-                  onClick={() => SFocus(focus === "chat" ? "split" : "chat")}
+                  onClick={() => {
+                    setReaderMarginPref(null);
+                    setChatMarginPref(null);
+                    SFocus(focus === "chat" ? "split" : "chat");
+                  }}
                 />
               </div>
             </div>
             {knowledgeStrip(chat, "chats")}
             <div className="chat-scroll" ref={chatPane} key={chatId} data-scroll-key={chatId} onScroll={rememberScroll}>
               {chat ? (
-                messages(busy ? {...chat, messages:[...chat.messages, running[chatId]]} : chat)
+                chatMarginOpen ? (
+                  <div className="margin-stage margin-stage-chat">
+                    <div className="margin-stage-main">
+                      {messages(busy ? { ...chat, messages: [...chat.messages, running[chatId]] } : chat)}
+                    </div>
+                    <MarginAnnotations
+                      containerRef={chatPane}
+                      marks={chatMarginMarks}
+                      choicesById={highlightChoices}
+                      onOpenChat={openMarginChat}
+                      onOpenHighlight={openHighlight}
+                      visible
+                    />
+                  </div>
+                ) : (
+                  messages(busy ? { ...chat, messages: [...chat.messages, running[chatId]] } : chat)
+                )
               ) : (
                 <Empty title={tr("A question is a good beginning.")}>
                   {tr("Ask about this document, or highlight a passage.")}

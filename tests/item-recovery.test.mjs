@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {knowledgeIsAvailable, markItems, purgeItems, restoreItems} from "../src/itemRecovery.js";
+import {project} from "../server/records.ts";
+import {workspace as hydrateWorkspace} from "../server/workspace.ts";
 
 test("knowledge follows its remaining document and conversation sources", () => {
   const point = {id:"k", course:"c", docs:["d"], chats:["chat"]};
@@ -50,4 +52,19 @@ test("restoring a course preserves the archived state preceding its deletion", (
   assert.ok(db.chats[1].archived);
   assert.equal(db.chats[1].trash,false);
   assert.ok(db.chats[2].trash);
+});
+
+test("restoring a course does not resurrect a folder deleted before the course even with identical timestamps", () => {
+  const now = Date.parse("2026-12-01T16:00:00.123Z");
+  const projected = project({
+    courses:[{id:"c1", name:"DB", trash:true, deletedAt:now, trashBatch:"b1"}],
+    folderNames:{c1:["Kept"]},
+    documents:[], chats:[], highlights:[], knowledge:[], exercises:[], practice:[], questions:[],
+    summaries:{}, drafts:{}, recent:[], settings:{}, lastOpened:{},
+  }, "u1", now);
+  const tables = Object.fromEntries(Object.entries(projected).map(([name, map]) => [name, [...map.values()]]));
+  // Simulate a folder deleted earlier in the same millisecond as the course deletion.
+  tables.folders.push({folder_id:"f-removed", course_id:"c1", name:"RemovedBeforeCourse", deleted_at:tables.courses[0].deleted_at});
+  const loaded = hydrateWorkspace(tables, {});
+  assert.deepEqual(loaded.folderNames.c1, ["Kept"]);
 });

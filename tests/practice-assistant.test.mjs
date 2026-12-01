@@ -61,3 +61,17 @@ test("search and generation records only actual sources selected from search res
   assert.equal(result.items[0].source.url, source.url);
   assert.equal(result.items[1].source, undefined);
 });
+
+test("personalized practice includes learner preferences and course notes in model input", async () => {
+  const seen = [];
+  const ask = async messages => {
+    seen.push(JSON.parse(messages[1].content));
+    return JSON.stringify({action:"generate", title:"练习", questions:[{prompt:"测试题", answer:"参考答案"}]});
+  };
+  await requestPractice({...defaults, prompt:"出两道数据库题", profile:{preferences:"先推公式"}, learningNotes:"重点考关系代数", ask});
+  await requestPractice({...defaults, prompt:"出两道数据库题", profile:{preferences:"只给生活例子"}, learningNotes:"重点考关系代数", ask});
+  assert.equal(seen[0].learnerProfile.preferences, "先推公式");
+  assert.equal(seen[1].learnerProfile.preferences, "只给生活例子");
+  assert.equal(seen[0].courseNotes, "重点考关系代数");
+  assert.notDeepEqual(seen[0], seen[1]);
+});

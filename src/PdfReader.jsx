@@ -254,9 +254,20 @@ export function PdfReader({
   currentPageRef.current = page;
 
   useLayoutEffect(() => {
-    const measure = () => setWidth(Math.floor(host.current?.clientWidth || 0));
+    const el = host.current;
+    if (!el) return;
+    // Observe the outer non-scrolling preview container when inside exercise previews
+    // so vertical scrollbar toggling at 130-140% zoom never feeds back into width.
+    const previewBox = el.closest(".exercise-source-preview");
+    const target = previewBox || el;
+    const measure = () => {
+      const next = previewBox
+        ? Math.max(180, Math.floor(previewBox.clientWidth - 36))
+        : Math.floor(el.clientWidth || 0);
+      setWidth((prev) => (prev && Math.abs(prev - next) <= 2 ? prev : next));
+    };
     const observer = new ResizeObserver(measure);
-    observer.observe(host.current);
+    observer.observe(target);
     measure();
     return () => observer.disconnect();
   }, []);
