@@ -995,5 +995,19 @@
   "Practiced": "已练习",
   "Understood": "已理解",
   "Needs review": "待复习",
-  "Gaps and difficult points": "遗漏点与重难点"
+  "Gaps and difficult points": "遗漏点与重难点",
+  "{count} documents": "{count} 份文档",
+  "{count} conversations": "{count} 条对话",
+  "Open {name}": "打开 {name}",
+  "Add a short description for this course.": "为这门课程添加一句简介。",
+  "Workspace": "学习空间",
+  "Active": "进行中",
+  "Sample": "示例课程",
+  "Knowledge graph": "知识图谱",
+  "Knowledge view": "知识点视图",
+  "Graph view": "知识图谱",
+  "Topics to review": "待复习薄弱项",
+  "Fit view": "适应画布",
+  "Reset layout": "重置布局",
+  "Graph controls": "图谱视图控制"
 }

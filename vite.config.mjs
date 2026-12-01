@@ -11,6 +11,9 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     allowedHosts: ["terminal.local"],
+    proxy: process.env.AILEARNER_API_TARGET ? {
+      "/api": { target: process.env.AILEARNER_API_TARGET, changeOrigin: false },
+    } : undefined,
     warmup: {
       clientFiles: ["./src/main.jsx"],
     },
@@ -21,6 +24,7 @@ export default defineConfig({
   }, {
     name:"ailearner-api",
     async configureServer(server) {
+      if (process.env.AILEARNER_API_TARGET) return;
       const {connectDatabase}=await import("./server/connection.ts");
       const {createApi}=await import("./server/api.ts");
       let service;

@@ -1,0 +1,835 @@
+/* ==========================================================================
+   Application Shell — Hyperknow Sidebar, Topbar, Reading Tree & Split Auth
+   ========================================================================== */
+
+.app {
+  height: 100%;
+  display: flex;
+  background: var(--app-bg);
+  color: var(--fg);
+  position: relative;
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--app-bg);
+}
+
+main {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+/* ---------- Sidebar Rail & Expanded Sidebar ---------- */
+.sidebar {
+  position: relative;
+  z-index: 2;
+  width: var(--rail);
+  flex-shrink: 0;
+  background: var(--bg);
+  border-right: 1px solid var(--line);
+  padding: 18px 12px 16px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 14px;
+  transition: width 0.22s var(--ease);
+}
+
+.app:has(.sidebar-resize:active) .sidebar {
+  transition: none;
+}
+
+.sidebar-header {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.brand {
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+.brand strong {
+  font-size: 1.0625rem;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+/* Monochrome Orbit logo invariant (AGENTS.md) */
+.brand-mark {
+  display: block;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  background-color: var(--fg);
+  -webkit-mask: var(--brand-image) center / contain no-repeat;
+  mask: var(--brand-image) center / contain no-repeat;
+}
+
+.sidebar nav {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.sidebar nav button,
+.sidebar-bottom > button {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-radius: 11px;
+  padding: 10px;
+  color: var(--ink-2);
+}
+
+.sidebar nav button:hover,
+.sidebar-bottom > button:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* AGENTS.md invariant: ONLY the active sidebar icon takes the user's accent color */
+.sidebar button.active {
+  background: var(--surface);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.sidebar button.active > svg {
+  color: var(--accent);
+}
+
+.sidebar nav button:not(.active) > svg,
+.sidebar-bottom button:not(.active) > svg {
+  color: var(--muted);
+}
+
+.sidebar nav button span,
+.sidebar-bottom > button span {
+  display: none;
+  white-space: nowrap;
+  font-size: 1rem;
+}
+
+.nav-divider {
+  width: calc(100% - 12px);
+  height: 1px;
+  background: var(--line);
+  margin: 6px 6px 8px;
+}
+
+.sidebar-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.rail-account svg {
+  flex-shrink: 0;
+}
+
+.rail-account > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.avatar {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--brand-border);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-top: 6px;
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  flex-shrink: 0;
+}
+
+.nav-expanded .avatar {
+  margin-left: 8px;
+}
+
+/* Collapsed rail tooltips (hover + keyboard focus in selected language) */
+.sidebar [data-rail-tip] {
+  position: relative;
+}
+
+.sidebar [data-rail-tip]::after {
+  content: attr(data-rail-tip);
+  display: none;
+  position: absolute;
+  inset-inline-start: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 30;
+  padding: 5px 11px;
+  border-radius: var(--radius-xs);
+  background: var(--cta-dark);
+  color: var(--inverse);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-sm);
+}
+
+.sidebar [data-rail-tip]:focus-visible::after {
+  display: block;
+}
+
+@media (hover: hover) {
+  .sidebar [data-rail-tip]:hover::after {
+    display: block;
+  }
+}
+
+/* Expanded sidebar state */
+.nav-expanded {
+  --rail: var(--sidebar-width, 240px);
+}
+
+.nav-expanded .sidebar {
+  align-items: flex-start;
+  padding-inline: clamp(12px, calc(var(--rail) * 0.055), 18px);
+}
+
+.nav-expanded .sidebar-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-expanded .sidebar nav {
+  align-items: stretch;
+  gap: 3px;
+}
+
+.nav-expanded .sidebar nav button,
+.nav-expanded .sidebar-bottom > button {
+  width: 100%;
+  height: 40px;
+  justify-content: flex-start;
+  padding: 8px 12px;
+}
+
+.nav-expanded .sidebar nav button span,
+.nav-expanded .sidebar-bottom > button span {
+  display: block;
+}
+
+.nav-expanded .sidebar-bottom {
+  align-items: stretch;
+}
+
+.nav-expanded .nav-divider {
+  width: auto;
+  margin-block: 6px;
+}
+
+/* Sidebar Vertical Resize Handle */
+.sidebar-resize {
+  position: absolute;
+  z-index: 5;
+  inset: 0 auto 0 calc(var(--rail) - 5px);
+  width: 10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resize::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: transparent;
+  transition: background-color 0.16s var(--ease);
+}
+
+.sidebar-resize:hover::after,
+.sidebar-resize:focus-visible::after,
+.sidebar-resize:active::after {
+  background: var(--brand);
+}
+
+.app:has(.sidebar-resize:active) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Sidebar Sections & Draggable Horizontal Reading Tree Divider */
+.sidebar-sections {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 190px;
+  flex: 1 0 0;
+}
+
+.sidebar-links {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.tree-resize {
+  position: relative;
+  flex: 0 0 14px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.tree-resize::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.tree-resize::after {
+  content: "";
+  position: relative;
+  width: 32px;
+  height: 3px;
+  border-radius: 99px;
+  background: var(--line-strong);
+  transition: background-color 0.16s var(--ease);
+}
+
+.tree-resize:hover::after,
+.tree-resize:focus-visible::after,
+.tree-resize:active::after {
+  background: var(--brand);
+}
+
+.tree-resize:hover,
+.tree-resize:focus-visible,
+.tree-resize:active {
+  background: var(--surface);
+}
+
+.app:has(.tree-resize:active) {
+  cursor: row-resize;
+  user-select: none;
+}
+
+.reading-tree {
+  width: 100%;
+  min-height: 0;
+  flex: 0 0 var(--tree-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 2px 10px;
+  scrollbar-width: thin;
+}
+
+.reading-tree strong {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  background: var(--bg);
+  color: var(--faint);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 6px 8px 7px;
+}
+
+.reading-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-row {
+  display: grid;
+  grid-template-columns: 23px minmax(0, 1fr);
+  align-items: center;
+  margin-inline-start: calc(var(--depth) * 10px);
+  min-width: 0;
+  border-radius: var(--radius-sm);
+}
+
+.tree-disclosure {
+  display: grid;
+  width: 23px;
+  align-self: stretch;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.tree-disclosure svg {
+  transition: transform 0.15s var(--ease);
+}
+
+.tree-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.tree-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px 6px 3px;
+  text-align: start;
+  border-radius: 8px;
+}
+
+.tree-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-document .tree-link {
+  min-height: 36px;
+  font-size: 0.96875rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.tree-document .tree-link svg {
+  color: var(--brand);
+}
+
+.tree-conversation .tree-link {
+  min-height: 33px;
+  font-size: 0.90625rem;
+  color: var(--muted);
+}
+
+.tree-conversation .tree-link svg {
+  width: 13px;
+}
+
+.tree-row:has([aria-current="page"]) {
+  background: var(--brand-soft);
+}
+
+.tree-link[aria-current="page"] {
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+
+.sidebar:has(.reading-tree) {
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.sidebar:has(.reading-tree) > :is(.sidebar-header, .sidebar-bottom) {
+  flex-shrink: 0;
+}
+
+.sidebar:has(.reading-tree) nav {
+  gap: 2px;
+}
+
+.sidebar:has(.reading-tree) nav button {
+  height: 36px;
+}
+
+.sidebar:has(.reading-tree) .sidebar-bottom {
+  gap: 2px;
+}
+
+/* ---------- Topbar (Hyperknow airy header bar) ---------- */
+.topbar {
+  height: var(--topbar-h);
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 clamp(18px, 2.4%, 34px);
+  gap: 16px;
+}
+
+.top-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9375rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.top-context > span {
+  color: var(--muted);
+}
+
+.course-switch {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-left: -12px;
+  border-radius: var(--radius-pill);
+  font-weight: 600;
+  font-size: 0.96875rem;
+  color: var(--fg);
+}
+
+.course-switch:hover {
+  background: var(--surface);
+}
+
+.course-switch > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.language-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+}
+
+.language-toggle:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--fg);
+}
+
+.search-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.search-launch:hover {
+  background: var(--bg);
+  border-color: var(--line-strong);
+  color: var(--fg);
+  box-shadow: var(--shadow-xs);
+}
+
+.top-actions .btn.primary {
+  min-height: 38px;
+  padding: 6px 16px;
+  font-size: 0.875rem;
+}
+
+/* ---------- Split-Screen Auth Page (Directly inspired by Hyperknow /signin) ---------- */
+.account-page {
+  min-height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  background: var(--bg);
+}
+
+.account-left {
+  display: flex;
+  flex-direction: column;
+  padding: 28px clamp(24px, 5vw, 56px) 36px;
+  background: var(--bg);
+}
+
+.account-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.account-panel {
+  width: min(100%, 400px);
+  margin: auto;
+  padding: 28px 0;
+}
+
+.account-panel h1 {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  margin: 0 0 8px;
+}
+
+.account-subtitle {
+  font-size: 0.9375rem;
+  color: var(--muted);
+  margin-bottom: 28px;
+}
+
+.account-panel form {
+  display: grid;
+  gap: 18px;
+}
+
+.account-panel form > label {
+  display: grid;
+  gap: 7px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.account-panel input:not([type="checkbox"]) {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: 0.9375rem;
+}
+
+.account-panel input:not([type="checkbox"]):focus {
+  background: var(--bg);
+  border-color: var(--brand);
+  box-shadow: var(--ring);
+}
+
+.account-submit {
+  width: 100%;
+  min-height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--cta-dark);
+  border-color: var(--cta-dark);
+  color: var(--inverse);
+  font-weight: 600;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.14), 0 2px 6px rgba(15, 23, 42, 0.16);
+}
+
+.account-submit:hover:not(:disabled) {
+  background: var(--cta-dark-hover);
+  border-color: var(--cta-dark-hover);
+}
+
+.account-switch-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+/* Right-hand Hyperknow-style Showcase Pane */
+.account-showcase {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px clamp(28px, 4.5vw, 64px);
+  background-color: var(--surface);
+  background-image: radial-gradient(circle at center, var(--dot-color) 1px, transparent 1.1px);
+  background-size: var(--dot-size) var(--dot-size);
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.account-showcase-stack {
+  position: relative;
+  width: min(100%, 440px);
+}
+
+.account-showcase-card {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 28px 30px;
+  box-shadow: var(--shadow-md);
+  z-index: 2;
+}
+
+.account-showcase-stack::before,
+.account-showcase-stack::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  height: 100%;
+  border-radius: 20px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.account-showcase-stack::before {
+  top: -10px;
+  transform: scale(0.96);
+  opacity: 0.78;
+  z-index: 1;
+}
+
+.account-showcase-stack::after {
+  top: -19px;
+  left: 30px;
+  right: 30px;
+  transform: scale(0.92);
+  opacity: 0.5;
+  z-index: 0;
+}
+
+.account-showcase-quote {
+  font-size: 1rem;
+  line-height: 1.75;
+  color: var(--fg);
+}
+
+.account-showcase-highlight {
+  background: linear-gradient(180deg, transparent 14%, #c6f6df 14%, #c6f6df 90%, transparent 90%);
+  color: #0d3324;
+  font-weight: 600;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+:root[data-theme="dark"] .account-showcase-highlight {
+  background: rgba(91, 196, 153, 0.25);
+  color: #bdf3dc;
+}
+
+.account-showcase-meta {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-showcase-meta strong {
+  display: block;
+  font-size: 0.9375rem;
+  color: var(--fg);
+}
+
+.account-showcase-meta span {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.account-showcase-pills {
+  display: flex;
+  gap: 6px;
+  margin-top: 22px;
+}
+
+.account-showcase-pill {
+  width: 24px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--line-strong);
+  padding: 0;
+}
+
+.account-showcase-pill.active {
+  width: 38px;
+  background: var(--brand);
+}
+
+.account-dialog {
+  max-width: 420px;
+}
+
+.account-identity {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 16px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-identity span,
+.account-hint {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.account-identity strong {
+  overflow-wrap: anywhere;
+}
+
+.account-edit-form > label {
+  margin-bottom: 15px;
+}
+
+.account-dialog .delete-account-action {
+  color: var(--danger);
+}
+
+.delete-account-copy {
+  margin: 0 0 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.account-error {
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+@media (max-width: 900px) {
+  .account-page {
+    grid-template-columns: 1fr;
+  }
+  .account-showcase {
+    display: none;
+  }
+}

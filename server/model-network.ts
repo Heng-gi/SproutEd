@@ -19,6 +19,7 @@ const privateRanges = ranges([
   ["127.0.0.0", 8], ["10.0.0.0", 8], ["172.16.0.0", 12], ["192.168.0.0", 16],
   ["::1", 128], ["fc00::", 7],
 ]);
+const tunFakeIp = ranges([["198.18.0.0", 15]]);
 const nonPublic = ranges([
   ["0.0.0.0", 8], ["100.64.0.0", 10], ["169.254.0.0", 16], ["192.0.0.0", 24],
   ["192.0.2.0", 24], ["192.88.99.0", 24], ["198.18.0.0", 15], ["198.51.100.0", 24],
@@ -63,13 +64,30 @@ export function canUsePrivateModels(req: IncomingMessage, trustedDeployment = pr
   }
 }
 
+function isTunFakeIp(address: string) {
+  const family = isIP(address);
+  if (family === 4) return tunFakeIp.check(address, "ipv4");
+  if (family === 6) {
+    const mapped = /^\[::ffff:([\da-f]+):([\da-f]+)\]$/i.exec(new URL("http://[" + address + "]").hostname);
+    if (mapped) {
+      const [hi, lo] = mapped.slice(1).map(part => parseInt(part, 16));
+      return tunFakeIp.check([hi >> 8, hi & 255, lo >> 8, lo & 255].join("."), "ipv4");
+    }
+  }
+  return false;
+}
+
 export async function modelAddresses(url: URL, allowPrivate: boolean, resolve: (host: string, options: {all: true}) => Promise<LookupAddress[]> = lookup) {
   const hostname = bareHost(url.hostname);
   const family = isIP(hostname);
   const resolved = family ? [{address:hostname, family}] : await resolve(hostname, {all:true});
   const candidates = resolved.filter(({address}) => {
     const kind = addressKind(address);
-    return (kind === "public" && url.protocol === "https:") || (kind === "private" && allowPrivate);
+    if (kind === "public" && url.protocol === "https:") return true;
+    if (kind === "private" && allowPrivate) return true;
+    // Local desktop TUN/Fake-IP proxies resolve HTTPS domains into 198.18.0.0/15.
+    if (allowPrivate && !family && url.protocol === "https:" && isTunFakeIp(address)) return true;
+    return false;
   });
   if (candidates.length) return candidates;
   if (resolved.some(({address}) => addressKind(address) === "private"))

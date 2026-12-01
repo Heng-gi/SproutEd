@@ -10,6 +10,7 @@ import {
   BookOpen,
   Bookmark,
   BookmarkCheck,
+  Brain,
   Check,
   CheckCheck,
   ChevronDown,
@@ -71,6 +72,7 @@ const Icons = {
   BookOpen,
   Bookmark,
   BookmarkCheck,
+  Brain,
   Check,
   CheckCheck,
   ChevronDown,
@@ -133,6 +135,9 @@ import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
 import { HighlightDetails } from "./HighlightDetails";
 import { ExerciseImport, PracticeLibrary, ReadingTree, PeerTabs } from "./LearningTools";
+import { CourseTicketCard } from "./components/CourseTicketCard";
+import { FileTypeBadge } from "./components/FileTypeBadge";
+import { KnowledgeGraph } from "./components/KnowledgeGraph";
 import {ExerciseSource, PracticeSource} from "./ExerciseSource";
 import {BackgroundTasks} from "./BackgroundTasks";
 import { WorkspaceSearch } from "./WorkspaceSearch";
@@ -150,7 +155,7 @@ import { readExercisePages } from "./exerciseFiles";
 import { extractExercises } from "./exerciseAI";
 import { MessageMarkdown } from "./MessageMarkdown.jsx";
 import { branchAncestors, branchContext, recentTranscript, courseDocumentIds, courseMemory, weaknessCandidates,
-  tutorMemory, deriveLearningMemory, profileFields } from "./learningMemory";
+  tutorMemory, deriveLearningMemory, profileFields, courseLearningEvidence } from "./learningMemory";
 import { CourseMemoryEvidence } from "./LearningMemoryPanel";
 import { PracticeStudio } from "./PracticeStudio";
 import { pageIndex, structureImportedQuestion, uniqueExerciseDrafts } from "./practiceAutomation";
@@ -284,7 +289,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     [query, Q] = useState(""),
     [filter, F] = useState("All"),
     [folder, SFolder] = useState("All folders"),
-    [grid, G] = useState(false);
+    [grid, G] = useState(false),
+    [knowledgeView, setKnowledgeView] = useState("graph");
   const [docId, D] = useState(() => db.recent?.find(r => r.course === course)?.doc || null),
     [chatId, rawC] = useState(() => db.recent?.find(r => r.course === course)?.chat || null),
     [draft, SD] = useState(() => db.drafts?.[chatId]?.text || ""),
@@ -293,6 +299,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     [selection, SS] = useState(null),
     [history, H] = useState(false),
     [zoom, Z] = useState(100),
+    [pageJump, setPageJump] = useState(0),
     [focus, SFocus] = useState("split"),
     [mobile, SM] = useState("document"),
     [running, setRunning] = useState({});
@@ -434,6 +441,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     summary = db.summaries?.[c?.id]?.[0];
   const documentMarks = useMemo(() => db.highlights.filter((h) =>
     h.doc === doc?.id && h.page === doc?.page && !h.chat), [db.highlights, doc?.id, doc?.page]);
+  const allDocumentMarks = useMemo(() => db.highlights.filter((h) =>
+    h.doc === doc?.id && !h.chat), [db.highlights, doc?.id]);
   const highlightChoices = useMemo(() => highlightChoicesById(db.highlights, db.chats), [db.highlights, db.chats]);
   const themeColor = /^#[\da-f]{6}$/i.test(db.settings.accent) ? db.settings.accent : defaultThemeColor;
   const textScale = readingSize(db.settings.fontSize) / normalTextSize;
@@ -760,6 +769,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     if (route !== "workspace") return;
     const panes = document.querySelectorAll("[data-scroll-key]");
     for (const pane of panes) {
+      if (pane.classList.contains("reader-scroll") && !parent && doc && isPagedDocument(doc.type) && !doc.demo) continue;
       const remembered=doc?.position?.page===doc?.page && pane.classList.contains("reader-scroll") && !parent ? doc?.position?.scrollTop:0;
       pane.scrollTop=scrollPositions.current[pane.dataset.scrollKey] ?? remembered ?? 0;
     }
@@ -819,7 +829,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const thread = resume ? available.find(x => x.id === recent?.chat) : null;
     C(thread?.id || null);
     if (thread?.parent) setSourceView({doc:id});
-    if (page) update((s) => setReadingPage(s.documents.find(x=>x.id===id),page));
+    if (page) {
+      setPageJump(v => v + 1);
+      update((s) => setReadingPage(s.documents.find(x=>x.id===id),page));
+    }
     SFocus("split");
     SM("document");
     go("workspace");
@@ -829,6 +842,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     if (!d) return notify("Source unavailable");
     recordOpen("document",id);
     setSourceView({doc: id});
+    setPageJump(v => v + 1);
     update((s) => setReadingPage(s.documents.find(x=>x.id===id),page));
     SFocus("split");
     SM("document");
@@ -893,7 +907,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     }
     return l;
   }
-  function select(e, origin, messageIndex, root = e.currentTarget) {
+  function select(e, origin, messageIndex, root = e.currentTarget, pageOverride) {
     if (e.target.closest("button,input,textarea")) return;
     const selection = window.getSelection();
     const anchor = captureTextAnchor(root, selection);
@@ -905,7 +919,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       ...anchor,
       ...(root.classList.contains("message-markdown") && {renderedAnchor:true}),
       doc: sourceChat ? sourceChat.doc : doc?.id,
-      page: doc?.page || 1,
+      page: pageOverride || doc?.page || 1,
       chat: origin === "doc" ? null : origin,
       messageIndex,
       left: Math.max(8, Math.min(rect.left / zoom, innerWidth / zoom - 440)),
@@ -1328,6 +1342,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     SQD("");
   }
   function page(n) {
+    setPageJump(v => v + 1);
     update(s=>setReadingPage(s.documents.find(x=>x.id===doc.id),n));
   }
   async function upload(files) {
@@ -1419,12 +1434,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         {items.map((d) => (
           <div className="doc-row" key={d.id}>
             <button className="row-main" onClick={() => openDoc(d.id)}>
-              <span className="file-icon">
-                <I
-                  name={["PPT", "PPTX"].includes(d.type) ? "Presentation" : "FileText"}
-                  size={24}
-                />
-              </span>
+              <FileTypeBadge type={d.type} size={22} />
               <div>
                 <strong>{d.name}</strong>
                 <span>
@@ -1611,22 +1621,24 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       const previewTask = tasks["document:" + doc.id];
       const preparing = previewTask?.state === "running" ? previewTask.message : "Preparing the document preview…";
       return paged && uploadedFiles[doc.id] ? (
-        <PdfReader key={doc.id} title={doc.name} file={uploadedFiles[doc.id]} page={doc.page}
-          zoom={zoom * textScale} highlights={documentMarks} choicesById={highlightChoices} t={tr}
+        <PdfReader key={doc.id} continuous title={doc.name} file={uploadedFiles[doc.id]} page={doc.page}
+          pageJump={pageJump} zoom={zoom * textScale} highlights={allDocumentMarks} choicesById={highlightChoices} t={tr}
           onPages={(count) => {
             if (doc.pages !== count) update((s) => {
               const record = s.documents.find((d) => d.id === doc.id);
               if (record) { record.pages = count; setReadingPage(record,Math.min(record.page,count)); }
             });
           }}
+          onPageChange={(nextPage, { jump } = {}) => {
+            update((s) => setReadingPage(s.documents.find((x) => x.id === doc.id), nextPage));
+            if (jump) setPageJump((v) => v + 1);
+          }}
           onReady={()=>{
             const pane=document.querySelector(".reader-scroll");
             if(!pane || parent) return;
-            const key=pane.dataset.scrollKey;
-            pdfReady.current=key;
-            pane.scrollTop=scrollPositions.current[key] ?? (doc.position?.page===doc.page?doc.position.scrollTop:0) ?? 0;
+            pdfReady.current=pane.dataset.scrollKey;
           }}
-          onSelect={(e, layer) => select(e, "doc", undefined, layer)}
+          onSelect={(e, layer, pageNum) => select(e, "doc", undefined, layer, pageNum)}
           onHighlight={openHighlight} />
       ) : (
         <Empty title={doc.name}>
@@ -1761,9 +1773,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     return <section className="section resume-section"><h2>{tr("Continue learning")}</h2>
       {rows.map(({owner,document,thread}) => <button className="continue-row" key={thread?.id || document.id}
         onClick={() => thread ? openChat(thread.id) : openDoc(document.id)}>
-        <span className="file-icon"><I name={thread ? "MessageCircle" : "FileText"}/></span>
+        <FileTypeBadge type={thread ? "CHAT" : document?.type} size={20} />
         <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),thread && document?.name,document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
-        <span className="resume">{tr("Continue")}<I name="ArrowRight" size={18}/></span></button>)}
+        <span className="resume">{tr("Continue")}<I name="ArrowRight" size={16}/></span></button>)}
     </section>;
   }
   function home() {
@@ -1781,26 +1793,17 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         {courses.length > 0 && <div className="section-title"><h2>{tr("My courses")}</h2><span>{courses.length} {tr("courses")}</span></div>}
         <div className="course-grid">
           {courses.map((x) => (
-            <div className="course-card" key={x.id}>
-              <div className="section-title">
-                <span className="course-icon">
-                  <I name={x.icon || "BookOpen"} size={26} />
-                </span>
-                <IB
-                  name="Ellipsis"
-                  label={tr("Options for {name}", {name: display(x, "name")})}
-                  onClick={() => M({ type: "course-menu", id: x.id })}
-                />
-              </div>
-              <button className="course-card-body" onClick={() => switchCourse(x.id)}>
-                <h2>{display(x, "name")}</h2>
-                <p>{display(x, "description")}</p>
-                <div>
-                  {db.documents.filter(d => d.course === x.id && !d.trash).length} {tr("documents")}
-                  <I name="ArrowUpRight" size={19} />
-                </div>
-              </button>
-            </div>
+            <CourseTicketCard
+              key={x.id}
+              course={x}
+              title={display(x, "name")}
+              description={display(x, "description")}
+              docCount={db.documents.filter(d => d.course === x.id && !d.trash && !d.archived).length}
+              chatCount={db.chats.filter(t => t.course === x.id && !t.trash && !t.archived).length}
+              onOpen={() => switchCourse(x.id)}
+              onOptions={() => M({ type: "course-menu", id: x.id })}
+              t={tr}
+            />
           ))}
         </div>
       </div>
@@ -2051,37 +2054,114 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   function knowledge() {
     const visible = ks.filter(k => (!filter || filter === "All" || k.docs.includes(filter)) &&
       [k.name,aliases(k,"name"),display(k,"description"),k.note].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    const masteryRows = courseLearningEvidence(db, c.id).mastery;
+    const masteryById = new Map(masteryRows.map((row) => [row.id, row]));
+    const askKnowledge = (k) => {
+      const id = newChat(null, null, display(k, "name"));
+      setPendingChat((value) => (value?.id === id ? { ...value, knowledgeId: k.id } : value));
+      SFocus("split");
+      SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
+    };
     return (
-      <div className="page">
-        <PageHeading title={tr("Knowledge")} />
-        <label className="search-input standalone">
-          <I name="Search" />
-          <input
-            aria-label={tr("Search knowledge")}
-            placeholder={tr("Find a concept")}
-            value={query}
-            onChange={(e) => Q(e.target.value)}
-          />
-        </label>
-        {!!ks.length && <label className="knowledge-filter">{tr("Source document")} <select value={filter} onChange={e=>F(e.target.value)}>
-          <option value="All">{tr("All")}</option>{docs.filter(d=>ks.some(k=>k.docs.includes(d.id))).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></label>}
-        <div className="knowledge-list">
-          {visible.map(k => (
+      <div className="page knowledge-page">
+        <PageHeading title={tr("Knowledge")}>
+          {!!ks.length && (
+            <div className="tabs knowledge-view-switch" role="group" aria-label={tr("Knowledge view")}>
               <button
-                key={k.id}
-                onClick={() => M({ type: "knowledge", id: k.id })}
+                type="button"
+                className={knowledgeView === "graph" ? "active" : undefined}
+                aria-pressed={knowledgeView === "graph"}
+                onClick={() => setKnowledgeView("graph")}
               >
-                <div>
-                  <h2>{display(k, "name")}</h2>
-                  <p>{display(k, "description")}</p>
-                  <span>
-                    {docs.filter(d=>k.docs.includes(d.id)).map(d=>d.name).join(" · ")}
-                  </span>
-                </div>
-                <I name="ArrowUpRight" />
+                <I name="Network" size={15} />
+                {tr("Graph view")}
               </button>
-            ))}
+              <button
+                type="button"
+                className={knowledgeView === "list" ? "active" : undefined}
+                aria-pressed={knowledgeView === "list"}
+                onClick={() => setKnowledgeView("list")}
+              >
+                <I name="List" size={15} />
+                {tr("List view")}
+              </button>
+            </div>
+          )}
+        </PageHeading>
+        <div className="toolbar">
+          <label className="search-input">
+            <I name="Search" />
+            <input
+              aria-label={tr("Search knowledge")}
+              placeholder={tr("Find a concept")}
+              value={query}
+              onChange={(e) => Q(e.target.value)}
+            />
+          </label>
+          {!!ks.length && (
+            <select
+              aria-label={tr("Source document")}
+              value={filter}
+              onChange={(e) => F(e.target.value)}
+            >
+              <option value="All">{tr("All")}</option>
+              {docs
+                .filter((d) => ks.some((k) => k.docs.includes(d.id)))
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+            </select>
+          )}
         </div>
+        {!!visible.length && knowledgeView === "graph" && (
+          <KnowledgeGraph
+            knowledge={visible}
+            documents={docs}
+            chats={chats}
+            masteryById={masteryById}
+            display={display}
+            t={tr}
+            onOpenKnowledge={(id) => M({ type: "knowledge", id })}
+            onOpenDocument={(id) => openDoc(id)}
+            onOpenChat={(id) => openChat(id)}
+            onAskKnowledge={askKnowledge}
+          />
+        )}
+        {!!visible.length && knowledgeView === "list" && (
+          <div className="knowledge-list">
+            {visible.map((k, index) => {
+              const mastery = masteryById.get(k.id)?.status;
+              const linkedDocs = docs.filter((d) => k.docs.includes(d.id));
+              const linkedChatCount = chats.filter((item) => k.chats?.includes(item.id)).length;
+              return (
+                <button
+                  key={k.id}
+                  onClick={() => M({ type: "knowledge", id: k.id })}
+                >
+                  <span className="index">{String(index + 1).padStart(2, "0")}</span>
+                  <div>
+                    <div className="knowledge-card-head">
+                      <h2>{display(k, "name")}</h2>
+                      {mastery && mastery !== "unassessed" && (
+                        <span className="mastery-pill" data-status={mastery}>
+                          {tr({ practiced: "Practiced", established: "Understood", review: "Needs review" }[mastery])}
+                        </span>
+                      )}
+                    </div>
+                    <p>{display(k, "description")}</p>
+                    <span className="knowledge-card-meta">
+                      {linkedDocs.map((d) => d.name).join(" · ")}
+                      {linkedChatCount > 0 && (linkedDocs.length ? " · " : "") + tr("{count} conversations", { count: linkedChatCount })}
+                    </span>
+                  </div>
+                  <I name="ArrowUpRight" />
+                </button>
+              );
+            })}
+          </div>
+        )}
         {!!ks.length && !visible.length && <Empty title={tr("No matching results.")}><B onClick={()=>{Q("");F("All");}}>{tr("Clear search and filters")}</B></Empty>}
         {!ks.length && (
           <Empty title={tr("Let ideas grow")}>
@@ -2287,11 +2367,12 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                   {q.options.map((o, i) => (
                     <button
                       key={o}
+                      data-option-index={i % 4}
                       disabled={Boolean(checked)} aria-pressed={answer === i}
                       className={`${answer === i ? "selected" : ""} ${checked && q.answer === i ? "correct" : ""}`}
                       onClick={() => A(i)}
                     >
-                      <span>{String.fromCharCode(65 + i)}</span>
+                      <span className="option-badge">{String.fromCharCode(65 + i)}</span>
                       {tr(o)}
                       {checked && q.answer === i && <I name="Check" />}
                     </button>
@@ -2455,7 +2536,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             </div>
             {parent ? knowledgeStrip(parent, "chats") : knowledgeStrip(doc, "documents")}
             <div
-              className="reader-scroll" data-scroll-key={parent?.id || doc?.id + ":" + doc?.page} onScroll={rememberScroll}
+              className="reader-scroll"
+              data-scroll-key={parent?.id || (doc && isPagedDocument(doc.type) && !doc.demo ? doc.id + ":pdf" : doc?.id + ":" + doc?.page)}
+              onScroll={rememberScroll}
               key={`${docId}-${doc?.demo ? doc.page : "pdf"}-${parent?.id || "doc"}`}
             >
               {parent ? messages(parent) : paper()}
@@ -3282,16 +3365,19 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         });
       }
       const candidates = course ? weaknessCandidates(db, course.id) : [];
-      if (course) body = <div className="exercise-import">
-        <label className="studio-confirm"><input type="checkbox" checked={course.memoryEnabled !== false}
-          onChange={event => {
-            const enabled = event.target.checked;
-            update(state => {
-              const row = state.courses.find(item => item.id === course.id);
-              if (row) row.memoryEnabled = enabled;
-            });
-        }}/>{tr("Use learning memory for this course")}</label>
-        {rememberingHistory && <p className="muted" role="status">{tr("Summarizing past conversations…")}</p>}
+      if (course) body = <div className="memory-modal-body">
+        <label className="memory-toggle-card">
+          <span>{tr("Use learning memory for this course")}</span>
+          <input type="checkbox" className="hk-switch" checked={course.memoryEnabled !== false}
+            onChange={event => {
+              const enabled = event.target.checked;
+              update(state => {
+                const row = state.courses.find(item => item.id === course.id);
+                if (row) row.memoryEnabled = enabled;
+              });
+          }}/>
+        </label>
+        {rememberingHistory && <p className="memory-status-pill" role="status">{tr("Summarizing past conversations…")}</p>}
         <CourseMemoryEvidence state={db} course={course} openDocument={openDoc} openConversation={openChat}
           editSummary={() => M({type:"edit-summary", course:course.id, fromMemory:true, fromQuick:modal.fromQuick})}
           edit={(kind, id, patch) => {
@@ -3306,21 +3392,38 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             });
             notify("Learning memory saved");
           }}/>
-        <p>{tr("Recent graded practice suggests topics to review. Confirm the ones you want Quick Ask and practice tools to use.")}</p>
-        {!candidates.length && <p>{tr("No review topics from recent graded practice.")}</p>}
-        {candidates.map(row => {
-          const decision = course.memoryDecisions?.[row.key];
-          return <section key={row.key} className="exercise-review-item">
-            <div className="exercise-review-head"><strong>{row.label}</strong>
-              <small>{tr("{misses} missed in {attempts} attempts", row)}</small></div>
-            <ul>{row.evidence.map((ref, i) => <li key={ref.session + ref.question + i}>{ref.prompt}</li>)}</ul>
-            <div className="exercise-row-actions">
-              <B type="button" disabled={decision === "accepted"} onClick={() => setDecision(row.key, "accepted")}>{tr(decision === "accepted" ? "Confirmed" : "Confirm")}</B>
-              <B type="button" disabled={decision === "dismissed"} onClick={() => setDecision(row.key, "dismissed")}>{tr(decision === "dismissed" ? "Dismissed" : "Dismiss")}</B>
+        {candidates.length > 0 && <section className="memory-card">
+          <div className="memory-card-head">
+            <div className="memory-card-title">
+              <I name="Sparkles" size={16} />
+              <h3>{tr("Topics to review")}</h3>
             </div>
-          </section>;
-        })}
-        {modal.fromQuick && <B type="button" onClick={() => M({type:"quick"})}>{tr("Back to Quick Ask")}</B>}
+            <span className="memory-count-badge">{candidates.length}</span>
+          </div>
+          <div className="memory-candidate-list">
+            {candidates.map(row => {
+              const decision = course.memoryDecisions?.[row.key];
+              return <div key={row.key} className="memory-candidate-item">
+                <div className="memory-candidate-head">
+                  <strong>{row.label}</strong>
+                  <span className="mastery-pill" data-status="review">{tr("{misses} missed in {attempts} attempts", row)}</span>
+                </div>
+                <ul className="memory-candidate-evidence">{row.evidence.map((ref, i) => <li key={ref.session + ref.question + i}>{ref.prompt}</li>)}</ul>
+                <div className="memory-candidate-actions">
+                  <button type="button" className={"memory-pill-action" + (decision === "accepted" ? " is-active" : "")}
+                    disabled={decision === "accepted"} onClick={() => setDecision(row.key, "accepted")}>
+                    {tr(decision === "accepted" ? "Confirmed" : "Confirm")}
+                  </button>
+                  <button type="button" className={"memory-pill-action" + (decision === "dismissed" ? " is-muted" : "")}
+                    disabled={decision === "dismissed"} onClick={() => setDecision(row.key, "dismissed")}>
+                    {tr(decision === "dismissed" ? "Dismissed" : "Dismiss")}
+                  </button>
+                </div>
+              </div>;
+            })}
+          </div>
+        </section>}
+        {modal.fromQuick && <div className="memory-form-actions"><B type="button" onClick={() => M({type:"quick"})}>{tr("Back to Quick Ask")}</B></div>}
       </div>;
     } else if (type === "edit-exercise") {
       const {item} = modal;
@@ -3383,23 +3486,31 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         }} />;
     } else if (type === "knowledge") {
       const k = db.knowledge.find((x) => x.id === modal.id);
+      const linkedDocs = docs.filter(d => k.docs.includes(d.id));
+      const linkedChats = chats.filter(item => k.chats?.includes(item.id));
+      const relatedConcepts = db.knowledge.filter((x) => k.related.includes(x.id));
       title = display(k, "name");
       body = (
-        <>
-          <p className="lead">{display(k, "description")}</p>
-          <h3>{tr("Source documents")}</h3>
-          {docs.filter(d => k.docs.includes(d.id)).map(d => <B key={d.id} icon="FileText" onClick={() => openDoc(d.id)}>{d.name}</B>)}
-          {chats.some(item => k.chats?.includes(item.id)) && <>
-            <h3>{tr("Conversations")}</h3>
-            {chats.filter(item => k.chats?.includes(item.id)).map(item => <B key={item.id} icon="MessageCircle" onClick={() => openChat(item.id)}>
-              {display(item, "title")}
-            </B>)}
+        <div className="knowledge-modal-body">
+          {display(k, "description") && <p className="lead">{display(k, "description")}</p>}
+          {linkedDocs.length > 0 && <>
+            <h3>{tr("Source documents")}</h3>
+            <div className="knowledge-link-chips">
+              {linkedDocs.map(d => <B key={d.id} icon="FileText" onClick={() => openDoc(d.id)}>{d.name}</B>)}
+            </div>
           </>}
-          <h3>{tr("Related concepts")}</h3>
-          <div className="summary-topics">
-            {db.knowledge
-              .filter((x) => k.related.includes(x.id))
-              .map((x) => (
+          {linkedChats.length > 0 && <>
+            <h3>{tr("Conversations")}</h3>
+            <div className="knowledge-link-chips">
+              {linkedChats.map(item => <B key={item.id} icon="MessageCircle" onClick={() => openChat(item.id)}>
+                {display(item, "title")}
+              </B>)}
+            </div>
+          </>}
+          {relatedConcepts.length > 0 && <>
+            <h3>{tr("Related concepts")}</h3>
+            <div className="summary-topics">
+              {relatedConcepts.map((x) => (
                 <button
                   key={x.id}
                   onClick={() => M({ type: "knowledge", id: x.id })}
@@ -3407,29 +3518,33 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                   {display(x, "name")}
                 </button>
               ))}
-          </div>
+            </div>
+          </>}
           <h3><label htmlFor="concept-note">{tr("Your notes")}</label></h3>
-            <textarea id="concept-note"
-              aria-label={tr("Knowledge notes")}
-              value={k.note}
-              onChange={(e) =>
-                update(s => Object.assign(s.knowledge.find(x => x.id === k.id), {note:e.target.value, updatedAt:Date.now()}))
-              }
-              placeholder={tr("Make this idea your own…")}
-            />
-          <B
-            primary
-            onClick={() => {
-              const id=newChat(null, null, display(k, "name"));
-              setPendingChat(value=>value?.id===id?{...value,knowledgeId:k.id}:value);
-              SFocus("split");
-              SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
-              M(null);
-            }}
-          >
-            {tr("Ask about this concept")}
-          </B>
-        </>
+          <textarea id="concept-note"
+            aria-label={tr("Knowledge notes")}
+            value={k.note}
+            onChange={(e) =>
+              update(s => Object.assign(s.knowledge.find(x => x.id === k.id), {note:e.target.value, updatedAt:Date.now()}))
+            }
+            placeholder={tr("Make this idea your own…")}
+          />
+          <div className="modal-footer">
+            <B
+              primary
+              icon="Sparkles"
+              onClick={() => {
+                const id=newChat(null, null, display(k, "name"));
+                setPendingChat(value=>value?.id===id?{...value,knowledgeId:k.id}:value);
+                SFocus("split");
+                SD(language === "zh" ? "请解释" + display(k, "name") : "Explain " + k.name);
+                M(null);
+              }}
+            >
+              {tr("Ask about this concept")}
+            </B>
+          </div>
+        </div>
       );
     } else if (type === "edit-summary") {
       title = tr("Edit course summary");

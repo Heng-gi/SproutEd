@@ -1,5 +1,5 @@
 // Change this one value to set the team's default theme color.
-export const defaultThemeColor = "#245cd1";
+export const defaultThemeColor = "#4c6694";
 
 export function workspaceZoom() {
   return Number(getComputedStyle(document.documentElement).zoom) || 1;

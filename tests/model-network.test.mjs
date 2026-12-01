@@ -29,7 +29,10 @@ test("local and LAN models are accepted from direct local deployments", async ()
 });
 
 test("reserved addresses stay blocked even with private model access", async () => {
-  for (const address of ["169.254.169.254", "168.63.129.16", "[fd00:ec2::254]", "0.0.0.0", "[::]"]) {
+  for (const address of ["169.254.169.254", "168.63.129.16", "[fd00:ec2::254]", "0.0.0.0", "[::]", "198.18.0.1"]) {
     await assert.rejects(modelAddresses(new URL("http://" + address), true), /reserved network/);
   }
+  const fakeIpResolve = async () => [{address:"198.18.0.234", family:4}];
+  assert.equal((await modelAddresses(new URL("https://api.deepseek.com/v1"), true, fakeIpResolve)).length, 1);
+  await assert.rejects(modelAddresses(new URL("https://api.deepseek.com/v1"), false, fakeIpResolve), /reserved network/);
 });
