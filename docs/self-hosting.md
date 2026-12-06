@@ -2,17 +2,23 @@
 
 ## 启动新实例
 
-在 `learning-assistant` 目录执行。安装并启动 Docker 后，复制 `.env.example` 为 `.env`，填写独立的 `POSTGRES_PASSWORD`，然后运行：
+在根目录执行。安装并启动 Docker 后，首次使用时复制 `.env.example` 为 `.env`，填写独立的 `POSTGRES_PASSWORD`，然后运行
 
 ```sh
 docker compose up -d --build --wait
 ```
 
-打开 [本机学习空间](http://127.0.0.1:4175/) 创建账号。[健康检查](http://127.0.0.1:4175/api/health) 返回 `{"status":"ok","database":"postgresql"}` 后可用。默认只在本机发布应用端口，数据库只在 Compose 网络内可访问。可通过 `AILEARNER_PORT` 设置宿主机端口，通过 `AILEARNER_BIND` 设置监听地址。
+打开 [本机学习空间](http://127.0.0.1:8175/) 创建账号。[健康检查](http://127.0.0.1:8175/api/health) 返回 `{"status":"ok","database":"postgresql"}` 后可用。浏览器默认访问本机的 `8175`，Docker 将它转发到容器内的 `4175`。设置了 `AILEARNER_PORT` 时，浏览器使用该端口。默认只有本机能访问网页，数据库只在 Compose 网络内开放。
 
-应用镜像带有 LibreOffice，原件、分页预览和用于登录及解密 AI 密钥的 `session.key` 存在 `ailearner-files` 卷，数据库存在 `ailearner-postgres` 卷。服务启动时自动执行尚未应用的迁移。更新代码后再次执行启动命令即可构建新版本并复用卷。
+应用镜像带有 LibreOffice。Compose 把原件、分页预览和用于登录及解密 AI 密钥的 `session.key` 存在 `ailearner_files` 卷，数据库存在 `ailearner_pgdata` 卷。Docker 实际卷名通常还带有项目名前缀。日常停止用 `docker compose stop`，重新启动用 `docker compose start`。
 
 Office 转换使用应用内的有界队列和独立的 LibreOffice 进程。重启后，已完成的预览仍可打开，未完成的预览可从原件重新请求。练习导入草稿由当前浏览器标签页管理。混合检索按需生成向量并保存到 PostgreSQL，向量缓存有独立的内容和模型校验。
+
+## 从旧版升级
+
+如果之前用的是 `001_initial.sql`，请先在旧版项目下[备份数据库和文件卷](#备份与恢复)。新版的 `001_schema.sql` 用于空库，直接连接旧库可能报排序规则或表已存在。要试用新版，请使用独立的新库和文件目录，保留旧版数据以便迁移。
+
+默认 Compose 项目名从 `ailearner-selfhost` 变成了 `ailearner`，卷名也变了。按默认配置启动新版会创建单独的数据卷。遇到旧账号无法登录时，先核对所用项目和数据卷。新版启动命令不会自动搬运旧数据。
 
 ## 联网题源
 
