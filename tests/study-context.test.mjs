@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {createImagePreviewUrl, maxPreviewLength, validImagePreview} from "../src/imagePreview.js";
 import {highlightChoicesById, highlightSegments} from "../src/highlights.js";
 import {excerpt, findDocumentMatch, linkKnowledge, matchingKnowledge, messageAttachment, parseKnowledge} from "../src/studyContext.js";
 
@@ -71,4 +72,31 @@ test("full-text document search locates the exact page even when earlier pages c
   const hit = findDocumentMatch(doc, "B+树");
   assert.equal(hit?.page, 3);
   assert.ok(hit?.snippet.includes("B+树"));
+});
+
+test("image previews keep shrinking after both initial JPEG encodings exceed the storage limit", async () => {
+  let closed = false;
+  const widths = [];
+  const canvas = {
+    getContext:() => ({drawImage(){}}),
+    toDataURL() {
+      widths.push(this.width);
+      return "data:image/jpeg;base64," + "A".repeat(this.width >= 1024 ? maxPreviewLength : 200000);
+    },
+  };
+  globalThis.createImageBitmap = async () => ({width:2400, height:1800, close(){closed = true;}});
+  globalThis.document = {createElement:() => canvas};
+  try {
+    const previewUrl = await createImagePreviewUrl({});
+    assert.deepEqual(widths, [1024,1024,768]);
+    assert.ok(validImagePreview(previewUrl));
+    assert.equal(messageAttachment({id:"img", isImage:true, text:"photo", previewUrl}, "db").previewUrl, previewUrl);
+    assert.ok(closed);
+    assert.equal(canvas.width, 0);
+    canvas.toDataURL = () => "data:,";
+    assert.equal(await createImagePreviewUrl({}), null);
+  } finally {
+    delete globalThis.createImageBitmap;
+    delete globalThis.document;
+  }
 });

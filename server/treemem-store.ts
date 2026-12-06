@@ -136,26 +136,9 @@ export function buildMemoryCapsule(
   chat: WorkspaceChatLike,
   depth: number,
   originHighlight?: WorkspaceHighlightLike,
+  ownerId = "",
 ): MemoryCapsule {
   const messages = Array.isArray(chat.messages) ? chat.messages : [];
-  const lastMsg = messages.at(-1);
-  const memoKey = sha256Hex(JSON.stringify([
-    depth,
-    chat.title || "",
-    originHighlight?.text || "",
-    chat.learningConclusion || "",
-    chat.branchSummary?.count === messages.length ? chat.branchSummary?.text || "" : "",
-    messages.length,
-    lastMsg?.role || "",
-    lastMsg?.text?.slice(0, 240) || "",
-  ]));
-  const cached = capsuleMemoCache.get(memoKey);
-  if (cached) {
-    capsuleMemoCache.delete(memoKey);
-    capsuleMemoCache.set(memoKey, cached);
-    return cached;
-  }
-
   const title = cleanLine(chat.title, 100) || "Untitled branch";
   const quote = cleanLine(originHighlight?.text, 160);
   const conclusion = cleanLine(chat.learningConclusion, 360);
@@ -188,6 +171,17 @@ export function buildMemoryCapsule(
   const recent = messages.slice(-4).map(m => `${m.role === "user" ? "Q" : "A"}: ${cleanLine(m.text, 220)}`);
   if (recent.length) l0Parts.push(recent.join(" ; "));
   const l0Content = l0Parts.join("\n");
+
+  // Include the complete inputs used below, even if the last reply did not change.
+  const memoKey = sha256Hex(JSON.stringify([
+    ownerId, chat.course, chat.id, messages.length, title, quote, coreTakeaway, l0Content, l1Summary, l2Anchor,
+  ]));
+  const cached = capsuleMemoCache.get(memoKey);
+  if (cached) {
+    capsuleMemoCache.delete(memoKey);
+    capsuleMemoCache.set(memoKey, cached);
+    return cached;
+  }
 
   const kwFreq = new Map<string, number>();
   for (const term of tokenizeTerms(`${title} ${quote} ${coreTakeaway}`)) {
@@ -245,9 +239,16 @@ export function computeTopologicalKernel(isAncestor: boolean, treeDistance: numb
 export async function syncConversationTreeMemory(
   conn: SqlExecutor,
   user: string,
-  state: { chats?: WorkspaceChatLike[]; highlights?: WorkspaceHighlightLike[]; courses?: { id: string; archived?: boolean; trash?: boolean }[] },
+  state: { chats?: WorkspaceChatLike[]; highlights?: WorkspaceHighlightLike[]; courses?: { id: string; memoryEnabled?: boolean; archived?: boolean; trash?: boolean }[] },
 ): Promise<{ written: number; skippedUnchanged: number; total: number }> {
-  const chats = Array.isArray(state.chats) ? state.chats : [];
+  const disabled = new Set((state.courses || []).filter(c => c.memoryEnabled === false).map(c => c.id));
+  if (disabled.size) {
+    await conn.execute(
+      "UPDATE conversation_memory_nodes SET is_active = FALSE WHERE owner_id = $1 AND course_id = ANY($2::text[]) AND is_active",
+      [user, [...disabled].map(id => user + ":" + id)],
+    );
+  }
+  const chats = (Array.isArray(state.chats) ? state.chats : []).filter(chat => !disabled.has(chat.course));
   if (!chats.length) return { written: 0, skippedUnchanged: 0, total: 0 };
 
   const byId = new Map(chats.map(c => [c.id, c]));
@@ -276,7 +277,7 @@ export async function syncConversationTreeMemory(
     if (visiting.has(chat.id)) {
       // Defensive cycle break
       const origin = chat.originHighlightId ? hlById.get(chat.originHighlightId) : undefined;
-      const capsule = buildMemoryCapsule(chat, 0, origin);
+      const capsule = buildMemoryCapsule(chat, 0, origin, user);
       const scopedId = user + ":" + chat.id;
       const merkleHash = computeMerkleHash(null, capsule.deltaDigest);
       const entry = {
@@ -308,7 +309,7 @@ export async function syncConversationTreeMemory(
     const pathKey = pathIds.join("/");
     const rootId = parentEntry ? parentEntry.rootId : scopedId;
     const origin = chat.originHighlightId ? hlById.get(chat.originHighlightId) : undefined;
-    const capsule = buildMemoryCapsule(chat, depth, origin);
+    const capsule = buildMemoryCapsule(chat, depth, origin, user);
     const parentMerkleHash = parentEntry ? parentEntry.merkleHash : null;
     const merkleHash = computeMerkleHash(parentMerkleHash, capsule.deltaDigest);
     const isActive = !chat.trash && !chat.archived && (courseActive.get(chat.course) ?? true);
@@ -628,8 +629,12 @@ export async function queryTreeMemory(
     merkle_hash: Buffer;
   }>(`
     SELECT conversation_id, course_id, root_id, depth, path_ids, primary_doc_id, anchor_page, parent_merkle_hash, merkle_hash
-    FROM conversation_memory_nodes
-    WHERE conversation_id = $1 AND owner_id = $2
+    FROM conversation_memory_nodes n
+    WHERE conversation_id = $1 AND owner_id = $2 AND is_active
+      AND EXISTS (
+        SELECT 1 FROM courses c WHERE c.course_id = n.course_id AND c.owner_id = n.owner_id
+          AND (c.ui_meta->>'memoryEnabled') IS DISTINCT FROM 'false'
+      )
   `, [scopedId, user]);
 
   if (!anchor) return null;

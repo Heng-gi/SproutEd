@@ -1,6 +1,7 @@
 import type { AddProjectedRow, ChatItem, ProjectedRow, ProjectedTables, SameCourse, WorkspaceItem, WorkspaceState, WorkspaceTable } from "./workspace-types.ts";
 import { derived, mapById, requireValue, time } from "./values.ts";
 import { seed } from "../src/data.js";
+import { validImagePreview } from "../src/imagePreview.js";
 import { importLegacyPractice } from "../src/legacyPractice.js";
 import { projectPractice } from "./practice.ts";
 
@@ -293,6 +294,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
       });
       for (const [j, doc] of (m.documents || []).entries()) {
         if (!doc.text) linkDocument(c, doc.id, "context");
+        requireValue(doc.previewUrl == null || validImagePreview(doc.previewUrl), "图片无效或过大，请重新添加");
         add("message_parts", {
           part_id: derived("part", id, j),
           message_id: id,
@@ -304,7 +306,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
             name: doc.name,
             copy: !!doc.text,
             ...(doc.isImage && { isImage: true }),
-            ...(typeof doc.previewUrl === "string" && doc.previewUrl.startsWith("data:image/") && doc.previewUrl.length <= 280000 && { previewUrl: doc.previewUrl }),
+            ...(doc.previewUrl && { previewUrl: doc.previewUrl }),
           },
         });
       }

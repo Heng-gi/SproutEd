@@ -1,4 +1,5 @@
 import {uid} from "./data.js";
+import {validImagePreview} from "./imagePreview.js";
 
 export const imageFileExtensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"];
 export const textFileExtensions = [
@@ -89,7 +90,7 @@ export function messageAttachment(record, courseId) {
     name: record.name,
     text: documentContext(record),
     ...(record.isImage && {isImage: true}),
-    ...(typeof record.previewUrl === "string" && record.previewUrl.startsWith("data:image/") && record.previewUrl.length <= 280000 && {previewUrl: record.previewUrl}),
+    ...(validImagePreview(record.previewUrl) && {previewUrl: record.previewUrl}),
   };
 }
 

@@ -18,7 +18,7 @@ export type WorkspaceItem = {
   trash?: boolean;
   deletedAt?: number | null;
 };
-export type CourseItem = WorkspaceItem & { name: string; description?: string; icon?: string };
+export type CourseItem = WorkspaceItem & { name: string; memoryEnabled?: boolean; description?: string; icon?: string };
 export type CourseRecord = WorkspaceItem & {course: string};
 export type DocumentItem = CourseRecord & {
   name: string; type: string; folder?: string; bytes?: number; page?: number;

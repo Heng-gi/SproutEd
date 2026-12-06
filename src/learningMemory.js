@@ -3,6 +3,10 @@ import {knowledgeIsAvailable} from "./itemRecovery.js";
 const active = item => item && !item.trash && !item.archived;
 export const profileFields = ["preferences", "understanding", "requirements"];
 
+export function courseMemoryEnabled(courses, courseId) {
+  return courses.some(course => course.id === courseId && active(course) && course.memoryEnabled !== false);
+}
+
 export function learnerProfile(settings) {
   const profile = settings?.learningProfile || {};
   return Object.fromEntries(profileFields.map(key => {
@@ -167,9 +171,10 @@ export function recentTranscript(chat, count = 6, perMessage = 600) {
   }));
 }
 
-export function branchContext(ancestors) {
+export function branchContext(ancestors, useMemory = true) {
   const [parent, ...earlier] = ancestors;
   if (!parent) return null;
+  if (!useMemory) return {parent: {title:parent.title, summary:recentTranscript(parent, 4, 450)}};
   let budget = 3000;
   return {
     parent: {title:parent.title, summary:parent.branchSummary?.count === parent.messages.length

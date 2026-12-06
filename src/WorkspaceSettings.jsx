@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from "react";
 import {ArrowLeft, Brain, Download, HardDrive, Info, Languages, PanelTop, ShieldCheck, Sparkles, Trash2, Vault} from "lucide-react";
+import {api} from "./workspaceClient";
 import {useLanguage} from "./language";
 import {AIModelSettings} from "./AIModelSettings";
 import {textSizes, readingSize} from "./theme";
@@ -39,22 +40,21 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
   useEffect(() => {
     if (!connected || section !== "Privacy & data") return;
     let active = true;
-    fetch("/api/storage/metrics", {credentials:"same-origin"})
-      .then(res => res.ok ? res.json() : null)
+    setStorageMetrics(null);
+    setScrubReport(null);
+    api("storage/metrics", {}, modelUser)
       .then(data => { if (active && data) setStorageMetrics(data); })
       .catch(() => {});
     return () => { active = false; };
-  }, [connected, section]);
+  }, [connected, section, modelUser]);
 
   async function runIntegrityScrub() {
     setScrubbing(true);
     try {
-      const res = await fetch("/api/storage/scrub", {method:"POST", credentials:"same-origin"});
-      if (res.ok) {
-        setScrubReport(await res.json());
-        const mRes = await fetch("/api/storage/metrics", {credentials:"same-origin"});
-        if (mRes.ok) setStorageMetrics(await mRes.json());
-      }
+      setScrubReport(await api("storage/scrub", {method:"POST"}, modelUser));
+      setStorageMetrics(await api("storage/metrics", {}, modelUser));
+    } catch (error) {
+      if (error.status === 403) setStorageMetrics(previous => previous && {...previous, canScrub:false});
     } finally {
       setScrubbing(false);
     }
@@ -135,7 +135,7 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
           >
             <span className="settings-note">CoW-Merkle</span>
           </Row>}
-          <Row
+          {storageMetrics.canScrub && <Row
             label={t("Integrity check & GC")}
             detail={scrubReport
               ? t("Verified {verified}/{scanned} blobs ({corrupted} corrupted) in {ms} ms · reclaimed {reclaimed}", {
@@ -150,7 +150,7 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
             <button type="button" className="setting-button" disabled={scrubbing} onClick={runIntegrityScrub}>
               <ShieldCheck size={16}/>{t(scrubbing ? "Verifying…" : "Run integrity check")}
             </button>
-          </Row>
+          </Row>}
         </>}
         <Row label={t("Workspace export")}>
           <button className="setting-button" onClick={exportData}><Download size={16}/>{t("Export ZIP + JSON")}</button>

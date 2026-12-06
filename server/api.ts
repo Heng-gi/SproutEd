@@ -13,7 +13,7 @@ import {canUsePrivateModels} from "./model-network.ts";
 import { transaction } from "./connection.ts";
 import { usesOfficePreview } from "./office-preview.ts";
 import { fileRequest, previewForDocument } from "./document-files.ts";
-import { getStorageMetrics, runStorageScrub } from "./storage-metrics.ts";
+import { canScrubStorage, getStorageMetrics, runStorageScrub } from "./storage-metrics.ts";
 import { queryTreeMemory, syncConversationTreeMemory } from "./treemem-store.ts";
 import { json, respond } from "./http-json.ts";
 import type { AccountResponse, ApiErrorResponse, ApiHandler, HealthResponse, SessionIdentity, SessionResponse, WorkspaceMutation, WorkspaceVersion } from "./api-contracts.ts";
@@ -104,8 +104,10 @@ export async function createApi(pool: DatabasePool, {aiOptions}: ApiOptions = {}
         return respond(res, 200, { results: await searchHistory(pool, user, url.searchParams) });
       if (route === "/api/storage/metrics" && method === "GET")
         return respond(res, 200, await getStorageMetrics(pool, user));
-      if (route === "/api/storage/scrub" && method === "POST")
+      if (route === "/api/storage/scrub" && method === "POST") {
+        if (!canScrubStorage(user)) throw new ApiError(403, "只有存储管理员可以执行全库巡检");
         return respond(res, 200, await runStorageScrub());
+      }
       const treeMemRoute = /^\/api\/treemem\/([^/]+)$/.exec(route);
       if (treeMemRoute && method === "GET") {
         requireValue(validKey(treeMemRoute[1]), "对话编号无效");

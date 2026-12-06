@@ -871,6 +871,8 @@
   "Switch conversation": "切换对话",
   "Jump to {name}": "跳转到「{name}」",
   "No documents in this course.": "这门课程还没有文档。",
+  "Could not process the image. Try a smaller PNG or JPEG.": "图片处理失败，请换一张较小的 PNG 或 JPEG 图片。",
+  "Remove the invalid image and attach it again.": "图片附件无效，请移除后重新添加。",
   "Could not read this selection. Try a readable document.": "无法提取所选文件的文字，请重新选择文档。",
   "Done": "完成",
   "Copy code": "复制代码",

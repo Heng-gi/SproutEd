@@ -123,6 +123,24 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     assert.equal((await req("history?q="+own.title, "GET", undefined, a)).result.results[0].id, own.id);
     assert.deepEqual((await req("history?q="+own.title, "GET", undefined, b)).result.results, []);
   });
+  await t.test("matching conversations stay private and image previews survive a workspace reload", async () => {
+    const previewUrl = "data:image/jpeg;base64," + "A".repeat(270000);
+    for (const label of ["Alice", "Bob"]) {
+      const account = await register();
+      const before = await snapshot(account);
+      const next = structuredClone(before.state);
+      next.chats.push({id:"matching", course:"database", title:"Shared title", messages:[
+        {role:"user", text:label, documents:[{id:"image", name:"sample.jpg", isImage:true, text:"OCR", previewUrl}]},
+        {role:"assistant", text:"OK"},
+      ]});
+      pass(await req("workspace", "PATCH", {version:before.version, mutation:randomUUID(),
+        changes:workspaceChanges(before.state, next)}, account));
+      const [[node]] = await pool.query("SELECT l0_content FROM conversation_memory_nodes WHERE conversation_id=?", [account.id + ":matching"]);
+      assert.ok(node.l0_content.includes("Q: " + label));
+      const chat = (await snapshot(account)).state.chats.find(item => item.id === "matching");
+      assert.equal(chat.messages[0].documents[0].previewUrl, previewUrl);
+    }
+  });
   await t.test("old examples retire once and protect real annotations and the quoted document", async () => {
     const old = structuredClone(legacySeed);
     old.highlights.push({id:"student-note", doc:"sql", page:1, text:"SQL", note:"Keep my note", chats:[]});
@@ -313,6 +331,23 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     const metricsRes = await req("storage/metrics", "GET", undefined, owner);
     pass(metricsRes);
     assert.ok(metricsRes.result.treeMemory.activeNodes >= 1);
+    assert.equal(metricsRes.result.canScrub, false);
+    assert.equal(metricsRes.result.objectStorage.lastScrub, null);
+    assert.equal((await req("storage/scrub", "POST", {user:owner.id}, owner)).status, 403);
+    const setMemory = async enabled => {
+      const before = await snapshot(owner);
+      const next = structuredClone(before.state);
+      next.courses.find(c => c.id === "database").memoryEnabled = enabled;
+      pass(await req("workspace", "PATCH", {version:before.version, mutation:randomUUID(),
+        changes:workspaceChanges(before.state, next)}, owner));
+    };
+    await setMemory(false);
+    assert.equal((await req("treemem/database-example-chat", "GET", undefined, owner)).status, 404);
+    pass(await req("ai/chat", "POST", {...savedTarget("chat"), messages:[{role:"user", content:"Follow-up"}],
+      treeMemory:{parentId:"database-example-chat", query:"SELECT"}}, owner));
+    assert.doesNotMatch(JSON.stringify(modelCalls.at(-1).body.messages), /TreeMem-/);
+    await setMemory(true);
+    pass(await req("treemem/database-example-chat", "GET", undefined, owner));
     pass(await req("account", "DELETE", {currentPassword:owner.password, confirmed:true}, owner));
     const [[deletedSettings]] = await pool.execute("SELECT COUNT(*) total FROM workspace_ai_settings WHERE user_id=?", [owner.id]);
     assert.equal(deletedSettings.total, 0);

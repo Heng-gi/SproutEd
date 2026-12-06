@@ -152,11 +152,12 @@ import { NotePreview } from "./NotePreview";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PdfReader } from "./PdfReader";
 import {ReaderControls} from "./ReaderControls";
-import { createImagePreviewUrl, readExercisePages, readLearningDocument } from "./exerciseFiles";
+import { createImagePreviewUrl, validImagePreview } from "./imagePreview";
+import { readExercisePages, readLearningDocument } from "./exerciseFiles";
 import { extractExercises } from "./exerciseAI";
 import { MessageMarkdown } from "./MessageMarkdown.jsx";
 import { branchAncestors, branchContext, recentTranscript, courseDocumentIds, courseMemory, weaknessCandidates,
-  tutorMemory, deriveLearningMemory, profileFields, courseLearningEvidence, learnerProfile } from "./learningMemory";
+  tutorMemory, courseMemoryEnabled, deriveLearningMemory, profileFields, courseLearningEvidence, learnerProfile } from "./learningMemory";
 import { CourseMemoryEvidence } from "./LearningMemoryPanel";
 import { PracticeStudio } from "./PracticeStudio";
 import { pageIndex, structureImportedQuestion, uniqueExerciseDrafts } from "./practiceAutomation";
@@ -330,6 +331,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [grading, setGrading] = useState(null);
   const gradingRequest = useRef(null);
   const backfillConclusions = useRef(new Set());
+  const currentCourses = useRef(db.courses);
+  currentCourses.current = db.courses;
   const [rememberingHistory, setRememberingHistory] = useState(false);
   useEffect(() => () => gradingRequest.current?.abort(), [session?.startedAt, session?.index, route]);
   const quickRequest = useRef(null);
@@ -406,7 +409,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const activeCourseIds = new Set(activeCourses.map(item => item.id));
   const libraryDocuments = db.documents.filter(item => activeCourseIds.has(item.course) && !item.trash && !item.archived);
   useEffect(() => {
-    if (modal?.type !== "course-memory" || !modelReady || rememberingHistory) return;
+    if (modal?.type !== "course-memory" || !modelReady || rememberingHistory ||
+        !courseMemoryEnabled(db.courses, modal.course)) return;
     const target = db.chats.find(item => item.course === modal.course && !item.trash && !item.archived && !item.conclusionEdited &&
       !item.conclusionThrough && !item.learningConclusion && !backfillConclusions.current.has(item.id) &&
       item.messages.at(-1)?.role === "assistant");
@@ -415,7 +419,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setRememberingHistory(true);
     const exchange = recentTranscript(target, 6, 1100).map(item => item.role + ": " + item.text).join("\n\n");
     void rememberExchange("", exchange, target, target.messages.at(-1).id).finally(() => setRememberingHistory(false));
-  }, [modal?.type, modal?.course, db.chats, modelReady, rememberingHistory]);
+  }, [modal?.type, modal?.course, db.courses, db.chats, modelReady, rememberingHistory]);
   useEffect(() => {
     if (!modelReady || runningSummary.current) return;
     const ready = libraryDocuments.filter(doc => doc.summaryPending && documentContext(doc) && !summaryFailures[doc.id]);
@@ -986,14 +990,16 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     }
     return askWorkspaceModel(client?.user, chatConnection, liveModel, client ? undefined : apiKeys[chatConnection.id], input, signal, retrieval, client ? treeMemory : undefined);
   }
-  async function rememberExchange(question, reply, owner, messageId) {
+  async function rememberExchange(question, reply, owner, messageId, courseId = owner?.course) {
+    if (courseId && !courseMemoryEnabled(currentCourses.current, courseId)) return;
     try {
       const memory = await deriveLearningMemory({question, reply, previous:owner?.learningConclusion,
         ask:requestChatModel, language, course:owner && activeCourses.find(course => course.id === owner.course)?.name});
       if (!owner && !profileFields.some(key => memory[key])) return;
       update(state => {
         const target = state.chats.find(chat => chat.id === owner?.id && !chat.trash && !chat.archived);
-        if (owner && (!target || !state.courses.some(course => course.id === owner.course && !course.trash && !course.archived))) return;
+        if (courseId && !courseMemoryEnabled(state.courses, courseId)) return;
+        if (owner && !target) return;
         if (target && !target.conclusionEdited && target.messages.at(-1)?.id === messageId) {
           if (memory.conclusion) target.learningConclusion = memory.conclusion;
           target.conclusionThrough = messageId;
@@ -1013,13 +1019,20 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const seen = new Set();
     let remaining = 18000;
     let historyBudget = 36000;
+    // Leave room for text in the 4 MiB chat request. The current turn goes first.
+    let imageBudget = 3 * 1024 * 1024;
     const input = turns.slice(-99).reverse().flatMap((turn, index) => {
       if (index && historyBudget <= 0) return [];
       historyBudget -= turn.text.length + (turn.refs || []).reduce((sum, ref) => sum + ref.text.length, 0);
       const images = (turn.documents || [])
         .map(ref => ref.previewUrl)
-        .filter(url => typeof url === "string" && url.startsWith("data:image/"))
-        .slice(0, 4);
+        .filter(validImagePreview)
+        .slice(0, 4)
+        .filter(url => {
+          if (url.length > imageBudget) return false;
+          imageBudget -= url.length;
+          return true;
+        });
       return [{
       role:turn.role,
       content: [turn.text.slice(0, index ? 12000 : 90000), ...(turn.refs || []).map(ref => "> " + ref.text), ...(turn.documents || []).flatMap(ref => {
@@ -1053,7 +1066,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       const branchSummary = {count, text};
       update(state => {
         const row = state.chats.find(chat => chat.id === parent.id && !chat.trash && !chat.archived);
-        if (row?.messages.length === count) row.branchSummary = branchSummary;
+        if (row?.messages.length === count && courseMemoryEnabled(state.courses, parent.course)) row.branchSummary = branchSummary;
       });
       return {...parent, branchSummary};
     } catch {
@@ -1252,6 +1265,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         : new File([rawFile], `screenshot-${new Date().toISOString().slice(11, 19).replace(/:/g, "")}.${ext || "png"}`, {type: rawFile.type || "image/png"});
       const id = uid();
       const previewUrl = isImg ? await createImagePreviewUrl(namedFile) : null;
+      if (isImg && !previewUrl) {
+        notify(tr("Could not process the image. Try a smaller PNG or JPEG."));
+        continue;
+      }
       setAttachments(prev => [...prev, {id, name: namedFile.name, text: "", reading: true, ...(previewUrl && {previewUrl, isImage: true})}].slice(0, 4));
       void (async () => {
         let extracted = "";
@@ -1273,6 +1290,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   async function send() {
     if (!c || !canSubmitDraft()) return;
     if (!modelReady) return requestConnection("conversation");
+    const records = attachmentRecords();
+    if (records.some(item => item.isImage && !validImagePreview(item.previewUrl))) {
+      return notify(tr("Remove the invalid image and attach it again."));
+    }
     const text = draft.trim() || tr(refs.length ? "Explain the selected passages." : "Explain the main ideas in the attached documents.");
     const id = chat?.id || uid();
     const candidate = chat || {
@@ -1286,14 +1307,15 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       setAttachments(attachments);
       setPendingChat(candidate);
     }
-    const documents = attachmentRecords().map(item => messageAttachment(item, c.id));
+    const documents = records.map(item => messageAttachment(item, c.id));
     const question = {id:uid(),createdAt:Date.now(),role:"user", text, refs, ...(documents.length && {documents})};
     followReply.current = id;
     setRunning(previous => ({...previous, [id]:question}));
     try {
       const turns = [...(chat?.messages || []), question];
       const ancestors = branchAncestors(db.chats, candidate);
-      if (ancestors.length) ancestors[0] = await summarizeParent(ancestors[0]);
+      if (ancestors.length && c.memoryEnabled !== false) ancestors[0] = await summarizeParent(ancestors[0]);
+      const useMemory = c.memoryEnabled !== false && courseMemoryEnabled(currentCourses.current, candidate.course);
       const concept = db.knowledge.find(item => item.id === candidate.knowledgeId &&
         item.course === candidate.course && knowledgeIsAvailable(db, item));
       const inheritedDocId = candidate.doc || ancestors.find(a => a.doc)?.doc || null;
@@ -1301,14 +1323,14 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         ? courseDocumentIds(candidate, turns, libraryDocuments, ancestors).concat((concept.docs || [])
           .filter(id => libraryDocuments.some(doc => doc.id === id && doc.course === candidate.course))) : undefined;
       const currentDocument = libraryDocuments.find(doc => doc.id === inheritedDocId && doc.course === candidate.course);
-      const branch = branchContext(ancestors);
+      const branch = branchContext(ancestors, useMemory);
       const selectionContext = question.refs.slice(0, 5).map(ref => ({
         from:ref.chat ? "conversation" : "document", page:ref.chat ? undefined : ref.page,
         title:ref.chat ? db.chats.find(chat => chat.id === ref.chat && chat.course === candidate.course)?.title
           : libraryDocuments.find(doc => doc.id === ref.doc && doc.course === candidate.course)?.name,
         before:ref.prefix, after:ref.suffix,
       }));
-      const memory = tutorMemory(db, c, text, {documents:documentIds});
+      const memory = tutorMemory(db, useMemory ? c : {...c, memoryEnabled:false}, text, {documents:documentIds});
       const context = branch || concept || currentDocument || selectionContext.length || memory ? {
         branch, concept:concept && {name:display(concept, "name"), description:display(concept, "description"), note:concept.note?.slice(0, 1200)},
         document:currentDocument && {name:currentDocument.name, ...(!client && {text:excerpt(documentContext(currentDocument), 8000)})},
@@ -1317,7 +1339,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       const reply = await askModel(turns, undefined, candidate.course, {
         context,
         documents:documentIds && [...new Set(documentIds)].slice(0, 100),
-        treeMemory: candidate.parent
+        treeMemory: useMemory && candidate.parent
           ? (newConversation
               ? {parentId: candidate.parent, query: text.slice(0, 2000)}
               : {conversationId: candidate.id, query: text.slice(0, 2000)})
@@ -1351,7 +1373,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         conversation.messages.push(question, {id:replyId,createdAt:conversation.updatedAt,role:"assistant", text:reply, modelId:liveModel.id});
         if (state.drafts) delete state.drafts[id];
       });
-      void rememberExchange(text, reply, candidate, replyId);
+      if (useMemory) void rememberExchange(text, reply, candidate, replyId);
       if(activeChat.current===id) recordOpen("conversation",id);
       associateConversation({id, course:c.id}, [text, ...refs.map(ref => ref.text), reply].join("\n\n"));
       setPendingChat(current => current?.id === id ? null : current);
@@ -1388,7 +1410,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         {context});
       if (controller.signal.aborted) return;
       SQuick(previous => [...previous,question,{id:uid(),createdAt:Date.now(),role:"assistant",text:answer,modelId:liveModel.id}]);
-      void rememberExchange(question.text, "");
+      if (course?.memoryEnabled !== false) void rememberExchange(question.text, "", null, null, courseId);
       SQD("");
     } catch (error) {
       if (!controller.signal.aborted) setQuickError(tr(error.message, error.values));

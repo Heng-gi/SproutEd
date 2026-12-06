@@ -36,6 +36,25 @@ async function migrate(pool: Pool, directory: string) {
       await connection.query(await readFile(path.join(directory, file), "utf8"));
       await connection.query("INSERT INTO ailearner_migrations (version) VALUES ($1)", [file]);
     }
+    // Earlier cache keys could reuse another conversation's text. Recompute from
+    // the owner's messages once, under the same lock and transaction as schema upgrades.
+    const repair = "002_rebuild_scoped_conversation_memory";
+    if (!applied.has(repair)) {
+      const {readTables} = await import("./database.ts");
+      const {workspace} = await import("./workspace.ts");
+      const {syncConversationTreeMemory} = await import("./treemem-store.ts");
+      const conn = executor(connection);
+      const [owners] = await conn.query<{user_id: string; preferences: unknown}>(`
+        SELECT user_id, preferences FROM users u
+        WHERE EXISTS (SELECT 1 FROM conversation_memory_nodes n WHERE n.owner_id = u.user_id)
+        ORDER BY user_id FOR UPDATE
+      `);
+      for (const {user_id, preferences} of owners) {
+        const state = workspace(await readTables(conn, user_id), preferences);
+        await syncConversationTreeMemory(conn, user_id, state);
+      }
+      await connection.query("INSERT INTO ailearner_migrations (version) VALUES ($1)", [repair]);
+    }
     await connection.query("COMMIT");
   } catch (error) {
     await connection.query("ROLLBACK");

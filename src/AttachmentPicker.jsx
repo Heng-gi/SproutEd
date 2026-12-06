@@ -1,7 +1,8 @@
 import React, {useEffect, useRef, useState} from "react";
 import {Check, FileText, Upload} from "lucide-react";
 import {useLanguage} from "./language";
-import {createImagePreviewUrl, readLearningDocument} from "./exerciseFiles";
+import {createImagePreviewUrl} from "./imagePreview";
+import {readLearningDocument} from "./exerciseFiles";
 import {documentContext, documentFileTypes, documentType, excerpt, isImageDocument} from "./studyContext";
 import {uid} from "./data";
 
@@ -28,6 +29,10 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
       for (const file of selected) {
         const isImg = isImageDocument(documentType(file.name));
         const previewUrl = isImg ? await createImagePreviewUrl(file) : null;
+        if (isImg && !previewUrl) {
+          if (!controller.signal.aborted) setError(t("Could not process the image. Try a smaller PNG or JPEG."));
+          return;
+        }
         let text = "";
         try {
           text = await readLearningDocument(file, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]));

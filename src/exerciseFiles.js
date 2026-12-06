@@ -163,24 +163,6 @@ async function readXlsx(file, signal) {
   return pages;
 }
 
-export async function createImagePreviewUrl(blob, maxEdge = 1024) {
-  try {
-    const bmp = await createImageBitmap(blob);
-    const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bmp.width * scale));
-    canvas.height = Math.max(1, Math.round(bmp.height * scale));
-    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
-    bmp.close?.();
-    let url = canvas.toDataURL("image/jpeg", 0.84);
-    if (url.length > 260000) url = canvas.toDataURL("image/jpeg", 0.65);
-    canvas.width = canvas.height = 0;
-    return url;
-  } catch {
-    return null;
-  }
-}
-
 async function readDocumentPages(file, signal, progress) {
   const type = file.name.split(".").pop().toLowerCase();
   let worker;

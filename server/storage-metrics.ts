@@ -4,6 +4,10 @@ import { dataDirectory } from "./connection.ts";
 import { getCasRuntimeTelemetry, inspectCasStorage, scrubCasStore } from "./cas-store.ts";
 import { getRetrievalTelemetry } from "./retrieval-cache.ts";
 
+export function canScrubStorage(user: string) {
+  return Boolean(user) && user === process.env.AILEARNER_STORAGE_ADMIN_ID?.trim();
+}
+
 export async function getStorageMetrics(pool: DatabasePool, user: string) {
   const filesRoot = path.join(dataDirectory, "files");
   const cas = await inspectCasStorage(filesRoot, user);
@@ -127,10 +131,11 @@ export async function getStorageMetrics(pool: DatabasePool, user: string) {
   const bm25HitRate = bm25Lookups > 0 ? Number(((retrieval.bm25ChunkCacheHits / bm25Lookups) * 100).toFixed(2)) : 0;
 
   return {
+    canScrub: canScrubStorage(user),
     generatedAt: new Date().toISOString(),
     objectStorage: {
       ...cas,
-      lastScrub: casRuntime.lastScrub,
+      lastScrub: canScrubStorage(user) ? casRuntime.lastScrub : null,
     },
     vectorStorage: {
       indexedChunks: Number(vecStats?.indexed_chunks || 0),

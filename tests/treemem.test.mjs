@@ -94,3 +94,19 @@ test("CoW-Merkle hash chain detects ancestor edits in O(1) while sibling branche
   assert.equal(packedChild2.stats.siblingsAdmitted, 0);
   assert.ok(packedChild1.totalTokens <= 400);
 });
+
+test("matching titles and final replies never reuse another account's question or a previous edit", () => {
+  const make = (owner, question, id = "same") => buildMemoryCapsule({
+    id, course:"db", title:"Common title",
+    messages:[{role:"user", text:question}, {role:"assistant", text:"OK"}],
+  }, 0, undefined, owner);
+  const original = make("alice", "Alice private text");
+  const other = make("bob", "Bob private text");
+  assert.match(other.l0Content, /Bob private text/);
+  assert.doesNotMatch(other.l0Content, /Alice private text/);
+  assert.notEqual(original, make("bob", "Alice private text"));
+  assert.notEqual(original, make("alice", "Alice private text", "other"));
+  const edited = make("alice", "Revised question");
+  assert.match(edited.l0Content, /Revised question/);
+  assert.notDeepEqual(original.deltaDigest, edited.deltaDigest);
+});

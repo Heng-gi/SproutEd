@@ -9,7 +9,7 @@ AILearner 是一个课程学习助手。阅读课件时可以选中原文提问�
 | 启动方式 | 环境要求 | 默认地址 |
 | --- | --- | --- |
 | [预览版](#预览版) | Node.js | [示例课程](http://127.0.0.1:5173/?demo=1) |
-| [Mac 本机版](#mac-本机版) | Node.js、Postgres.app | [本机登录页](http://127.0.0.1:5173/) |
+| [Mac 本机版](#mac-版) | Node.js、Postgres.app | [本机登录页](http://127.0.0.1:5173/) |
 | [Docker 版](#docker-版) | Docker Compose | [Docker 登录页](http://127.0.0.1:8175/) |
 
 预览版免登录，记录保存在浏览器里。Mac 本机版和 Docker 版支持注册登录，课程和对话保存在 PostgreSQL 中。

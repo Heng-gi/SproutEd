@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {branchAncestors, branchContext, courseDocumentIds, courseInventory, courseLearningEvidence, courseMemory, tutorMemory, weaknessCandidates, workspaceInventory} from "../src/learningMemory.js";
+import {branchAncestors, branchContext, courseMemoryEnabled, courseDocumentIds, courseInventory, courseLearningEvidence, courseMemory, tutorMemory, weaknessCandidates, workspaceInventory} from "../src/learningMemory.js";
 import {pageIndex, uniqueExerciseDrafts, parseGeneratedExercises, structureImportedQuestion} from "../src/practiceAutomation.js";
 import {extractRequestedPages, retrieveCourse} from "../server/retrieval.ts";
 import {extractInlineCitations} from "../src/citations.js";
@@ -17,6 +17,11 @@ test("branch context inherits only the active ancestor path and disregards stale
     parent:{title:"Parent", summary:messages}, earlier:[{title:"Root", summary:"Earlier decision"}],
   });
   assert.deepEqual(branchAncestors(family, {...child, course:"B"}), []);
+  const courses = [{id:"A", memoryEnabled:false}, {id:"B"}];
+  assert.equal(courseMemoryEnabled(courses, "B"), true);
+  assert.equal(courseMemoryEnabled(courses, "A"), false);
+  parent.branchSummary = {count:1, text:"Saved summary"};
+  assert.deepEqual(branchContext(branchAncestors(family, child), false), {parent:{title:"Parent", summary:messages}});
   root.trash = true;
   assert.deepEqual(branchAncestors(family, child).map(item => item.id), ["parent"]);
 });
