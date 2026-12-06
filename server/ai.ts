@@ -8,6 +8,7 @@ import {defaultRetrieval, protocolPurposes, retrievalMode, validateRetrieval} fr
 import {checkApiKey, modelEndpoint} from "./ai-settings.ts";
 import {createModelFetcher} from "./model-network.ts";
 import {addCourseContext, retrieveCourse} from "./retrieval.ts";
+import {queryTreeMemory} from "./treemem-store.ts";
 import {ApiError, errorCode, requireValue, validKey} from "./values.ts";
 
 type AIOptions = {fetcher?: ModelFetcher; savedKey?: (user: string, id: unknown, endpoint: ModelEndpoint) => Promise<string | undefined>};
@@ -51,11 +52,17 @@ export function createAI(pool: DatabasePool, {fetcher, savedKey}: AIOptions = {}
       }
       const {connection, model, key} = await target(user, body, "chat");
       const raw = body.messages;
+      const validImageUrl = (v: unknown) => typeof v === "string" &&
+        v.length <= 320000 && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(v);
       requireValue(Array.isArray(raw) && raw.length > 0 && raw.length <= 100 &&
         raw.every(row => ["user", "assistant", "system"].includes(row?.role) &&
-          typeof row.content === "string" && row.content.length <= 150000) && raw.at(-1).role === "user",
+          typeof row.content === "string" && row.content.length <= 150000 &&
+          (row.images === undefined || (Array.isArray(row.images) && row.images.length <= 4 && row.images.every(validImageUrl)))) &&
+        raw.at(-1).role === "user",
         "The conversation request is invalid or too large.");
-      let messages: ModelMessage[] = raw.map(({role, content}) => ({role, content}));
+      let messages: ModelMessage[] = raw.map(({role, content, images}) => ({
+        role, content, ...(Array.isArray(images) && images.length && {images}),
+      }));
       if (body.retrieval) {
         const {courseId, query, embedding, rerank, policy, documents} = body.retrieval as JsonObject;
         requireValue(validKey(courseId) && typeof query === "string" && query.trim() && query.length <= 4000,
@@ -85,6 +92,34 @@ export function createAI(pool: DatabasePool, {fetcher, savedKey}: AIOptions = {}
           messages = addCourseContext(messages, passages);
         } finally {
           activeRetrieval.delete(job);
+        }
+      }
+      if (body.treeMemory && typeof body.treeMemory === "object") {
+        const tm = body.treeMemory as JsonObject;
+        const asParent = !validKey(tm.conversationId) && validKey(tm.parentId);
+        const targetId = validKey(tm.conversationId)
+          ? (tm.conversationId as string)
+          : (asParent ? (tm.parentId as string) : null);
+        if (targetId) {
+          const tmQuery = typeof tm.query === "string" ? tm.query.slice(0, 2000) : String(messages.at(-1)?.content || "").slice(0, 2000);
+          const rawBudget = Number(tm.tokenBudget ?? 1200);
+          const tokenBudget = Number.isFinite(rawBudget) ? Math.min(4000, Math.max(200, Math.round(rawBudget))) : 1200;
+          const packed = await queryTreeMemory(pool, user, targetId, tmQuery, {
+            tokenBudget,
+            includeSiblings: tm.includeSiblings !== false,
+            asParent,
+          });
+          if (packed && (packed.kvPrefixBlock || packed.adaptiveSuffixBlock)) {
+            const prefixMessages: ModelMessage[] = [];
+            if (packed.kvPrefixBlock) {
+              // Deterministic KV-Cacheable ancestor prefix placed at the leading system boundary
+              prefixMessages.push({ role: "system", content: packed.kvPrefixBlock });
+            }
+            if (packed.adaptiveSuffixBlock) {
+              prefixMessages.push({ role: "system", content: packed.adaptiveSuffixBlock });
+            }
+            messages = [...prefixMessages, ...messages];
+          }
         }
       }
       signal.throwIfAborted();

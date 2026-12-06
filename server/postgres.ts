@@ -58,9 +58,10 @@ export async function connectPostgres(root: string, env: NodeJS.ProcessEnv): Pro
       user: env.POSTGRES_USER || "ailearner",
       password: env.POSTGRES_PASSWORD,
     }),
-    max: 6,
+    max: 8,
+    idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5000,
-    options: "-c timezone=UTC -c datestyle=ISO,YMD",
+    options: "-c timezone=UTC -c datestyle=ISO,YMD -c statement_timeout=30000",
     types: {
       getTypeParser(oid, format) {
         return typeParsers.get(oid) ?? pg.types.getTypeParser(oid, format);

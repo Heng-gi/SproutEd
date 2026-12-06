@@ -14,7 +14,39 @@ function requestHeaders(auth, secret) {
   return headers;
 }
 
-export function modelRequest(connection, model, secret, input) {
+const IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+
+export function parseImageDataUrl(url) {
+  if (typeof url !== "string") return null;
+  const m = IMAGE_DATA_URL_RE.exec(url.trim());
+  if (!m) return null;
+  const mime = m[1] === "image/jpg" ? "image/jpeg" : m[1];
+  return {mime, data: m[2], url: `data:${mime};base64,${m[2]}`};
+}
+
+/**
+ * Returns false for well-known text-only models (such as deepseek-chat / deepseek-reasoner)
+ * to avoid wasted 400 round-trips. Vision-capable and unknown models return true and are
+ * additionally protected by automatic text+OCR retry on HTTP 400/415/422.
+ */
+export function supportsVisionInput(protocol, modelName = "") {
+  const id = String(modelName || "").toLowerCase();
+  if (protocol === "anthropic" || protocol === "gemini") return true;
+  if (/(?:vision|vl|omni|llava|pixtral|minicpm-v|glm-4v|gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|claude-3|claude-4|gemini|grok-2-vision|grok-3|grok-4|kimi-latest)/i.test(id)) {
+    return true;
+  }
+  if (/(?:deepseek-(?:chat|reasoner|r1|v3|coder)|o1-mini|o3-mini|gpt-3\.5|qwen-(?:turbo|plus|max|long)|moonshot-v1|glm-4-(?:flash|air|plus))/i.test(id)) {
+    return false;
+  }
+  return true;
+}
+
+function validMessageImages(message) {
+  if (!Array.isArray(message?.images) || !message.images.length) return [];
+  return message.images.map(parseImageDataUrl).filter(Boolean).slice(0, 4);
+}
+
+export function modelRequest(connection, model, secret, input, {includeImages = true} = {}) {
   if (!protocolPurposes[connection.protocol]?.includes(model.purpose)) {
     throw new Error("This API format does not support the selected model type.");
   }
@@ -23,47 +55,93 @@ export function modelRequest(connection, model, secret, input) {
 
   const chat = model.purpose === "chat";
   const modelName = model.modelName;
+  const useVision = chat && includeImages && supportsVisionInput(connection.protocol, modelName);
   let path;
   let body;
   switch (connection.protocol) {
     case "ollama":
       base = base.replace(/\/api$/, "");
       path = chat ? "/api/chat" : "/api/embed";
-      body = chat ? {model:modelName, messages:input, stream:false} : {model:modelName, input};
+      body = chat
+        ? {
+            model: modelName,
+            messages: input.map(message => {
+              const imgs = useVision ? validMessageImages(message) : [];
+              return {role: message.role, content: message.content, ...(imgs.length && {images: imgs.map(i => i.data)})};
+            }),
+            stream: false,
+          }
+        : {model: modelName, input};
       break;
     case "anthropic": {
       headers["anthropic-version"] = "2023-06-01";
       if (new URL(base).hostname === "api.anthropic.com") headers["anthropic-dangerous-direct-browser-access"] = "true";
       const system = input.filter(message => message.role === "system").map(message => message.content).join("\n\n");
       path = "/messages";
-      body = {model:modelName, messages:input.filter(message => message.role !== "system"), max_tokens:2048, ...(system && {system})};
+      body = {
+        model: modelName,
+        messages: input.filter(message => message.role !== "system").map(message => {
+          const imgs = useVision ? validMessageImages(message) : [];
+          if (!imgs.length) return {role: message.role, content: message.content};
+          return {
+            role: message.role,
+            content: [
+              ...imgs.map(img => ({type: "image", source: {type: "base64", media_type: img.mime, data: img.data}})),
+              {type: "text", text: message.content},
+            ],
+          };
+        }),
+        max_tokens: 2048,
+        ...(system && {system}),
+      };
       break;
     }
     case "gemini": {
       const name = encodeURIComponent(modelName.replace(/^models\//, ""));
       path = "/models/" + name + (chat ? ":generateContent" : ":embedContent");
       if (chat) {
-        const system = input.filter(message => message.role === "system").map(message => ({text:message.content}));
-        const contents = input.filter(message => message.role !== "system").map(message => ({
-          role:message.role === "assistant" ? "model" : "user", parts:[{text:message.content}],
-        }));
-        body = {contents, ...(system.length && {systemInstruction:{parts:system}})};
-      } else body = {model:"models/" + modelName.replace(/^models\//, ""), content:{parts:[{text:input}]}};
+        const system = input.filter(message => message.role === "system").map(message => ({text: message.content}));
+        const contents = input.filter(message => message.role !== "system").map(message => {
+          const imgs = useVision ? validMessageImages(message) : [];
+          return {
+            role: message.role === "assistant" ? "model" : "user",
+            parts: [
+              {text: message.content},
+              ...imgs.map(img => ({inlineData: {mimeType: img.mime, data: img.data}})),
+            ],
+          };
+        });
+        body = {contents, ...(system.length && {systemInstruction: {parts: system}})};
+      } else body = {model: "models/" + modelName.replace(/^models\//, ""), content: {parts: [{text: input}]}};
       break;
     }
     default:
       if (chat) {
         path = "/chat/completions";
-        body = {model:modelName, messages:input, stream:false};
+        body = {
+          model: modelName,
+          messages: input.map(message => {
+            const imgs = useVision ? validMessageImages(message) : [];
+            if (!imgs.length) return {role: message.role, content: message.content};
+            return {
+              role: message.role,
+              content: [
+                {type: "text", text: message.content},
+                ...imgs.map(img => ({type: "image_url", image_url: {url: img.url}})),
+              ],
+            };
+          }),
+          stream: false,
+        };
       } else if (model.purpose === "embedding") {
         path = "/embeddings";
-        body = {model:modelName, input};
+        body = {model: modelName, input};
       } else {
         path = "/rerank";
-        body = {model:modelName, ...input};
+        body = {model: modelName, ...input};
       }
   }
-  return {url:base + path, headers, body};
+  return {url: base + path, headers, body};
 }
 
 function unpack(protocol, purpose, data, batchSize) {
@@ -121,9 +199,24 @@ async function fetchModelJSON(url, options, connection, {signal, fetcher = fetch
 }
 
 export async function invokeModel(connection, model, secret, input, options) {
-  const {url, headers, body} = modelRequest(connection, model, secret, input);
-  const data = await fetchModelJSON(url, {method:"POST", headers, body:JSON.stringify(body)}, connection, options);
-  return unpack(connection.protocol, model.purpose, data, model.purpose === "embedding" && Array.isArray(input) ? input.length : 0);
+  const hasImages = model.purpose === "chat" && Array.isArray(input) &&
+    input.some(message => validMessageImages(message).length > 0);
+  const tryVision = hasImages && supportsVisionInput(connection.protocol, model.modelName);
+  const send = async (includeImages) => {
+    const {url, headers, body} = modelRequest(connection, model, secret, input, {includeImages});
+    const data = await fetchModelJSON(url, {method:"POST", headers, body:JSON.stringify(body)}, connection, options);
+    return unpack(connection.protocol, model.purpose, data, model.purpose === "embedding" && Array.isArray(input) ? input.length : 0);
+  };
+  if (!tryVision) return send(false);
+  try {
+    return await send(true);
+  } catch (error) {
+    // Graceful automatic fallback to text + OCR when an unrecognized model rejects multimodal image parts
+    if (error instanceof ModelHTTPError && [400, 415, 422].includes(error.status)) {
+      return send(false);
+    }
+    throw error;
+  }
 }
 
 function catalogPurpose(text) {

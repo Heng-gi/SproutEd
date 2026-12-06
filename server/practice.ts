@@ -108,7 +108,6 @@ export function projectPractice(s: WorkspaceState, user: string, now: number, ad
         question_id: q.id,
         answer_content: r.answer == null ? null : String(r.answer),
         score,
-        is_correct: score == null ? null : Number(score === 100),
         feedback: q.options ? null : r.feedback || null,
         submitted_at: end,
         seq: i,

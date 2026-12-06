@@ -107,6 +107,7 @@ Office 文档上传后在后台排队生成分页预览。大型课件首次生�
   - https://github.com/HKUDS/DeepTutor/blob/main/web/app/globals.css
   - https://github.com/HKUDS/DeepTutor/blob/main/web/package.json
 - 本项目是独立实现，没有复制 DeepTutor 组件源码，也不使用其标识。
+- 课程首页的邮票/票券式课程封面卡片视觉创意参考了 [Hyperknow](https://agent.hyperknow.io/)，由本项目独立编写 `src/components/CourseTicketCard.jsx` 与自定义 SVG 学科插画，未复制任何第三方前端代码或素材。
 
 ## 验证
 

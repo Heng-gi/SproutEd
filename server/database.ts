@@ -64,6 +64,36 @@ const softTables = new Set([
   "questions",
   "practice_sessions",
 ]);
+const selfRefTables = new Set(["messages", "conversation_hierarchy", "folder_hierarchy"]);
+const BATCH_INSERT_SIZE = 100;
+
+async function insertBatch(conn: SqlExecutor, user: string, table: WorkspaceTable, rows: ProjectedRow[]) {
+  if (!rows.length) return;
+  if (rows.length === 1) return writeRow(conn, user, table, rows[0]);
+  let start = 0;
+  while (start < rows.length) {
+    const fields = Object.keys(rows[start]);
+    const signature = fields.join(",");
+    const batch: ProjectedRow[] = [rows[start]];
+    let cursor = start + 1;
+    while (cursor < rows.length && batch.length < BATCH_INSERT_SIZE) {
+      const nextFields = Object.keys(rows[cursor]);
+      if (nextFields.join(",") !== signature) break;
+      batch.push(rows[cursor]);
+      cursor += 1;
+    }
+    const rowPlaceholder = "(" + fields.map(() => "?").join(",") + ")";
+    const values: unknown[] = [];
+    for (const row of batch) {
+      for (const field of fields) values.push(sqlValue(user, field, row[field]));
+    }
+    await conn.execute(
+      "INSERT INTO " + table + " (" + signature + ") VALUES " + batch.map(() => rowPlaceholder).join(","),
+      values,
+    );
+    start = cursor;
+  }
+}
 function where(table: WorkspaceTable, user: string, row: ProjectedRow) {
   const pk = keys[table].split(" ");
   return { clause: pk.map((k) => k + "=?").join(" AND "), values: pk.map((k) => sqlValue(user, k, row[k])) };
@@ -122,11 +152,24 @@ export async function writeChanges(conn: SqlExecutor, user: string, before: Proj
         await writeRow(conn, user, table, next, old);
     }
   }
-  for (const table of tableNames)
+  for (const table of tableNames) {
+    const canBatch = !softTables.has(table) && !selfRefTables.has(table);
+    const pendingInserts: ProjectedRow[] = [];
     for (const [id, row] of after[table]) {
       const old = before[table].get(id);
-      if (!isDeepStrictEqual(old, row)) await writeRow(conn, user, table, row, old);
+      if (isDeepStrictEqual(old, row)) continue;
+      if (canBatch && !old) {
+        pendingInserts.push(row);
+      } else {
+        if (pendingInserts.length) {
+          await insertBatch(conn, user, table, pendingInserts);
+          pendingInserts.length = 0;
+        }
+        await writeRow(conn, user, table, row, old);
+      }
     }
+    if (pendingInserts.length) await insertBatch(conn, user, table, pendingInserts);
+  }
   for (const [table, match] of pendingSoft)
     await conn.execute("UPDATE " + table + " SET deleted_at=CURRENT_TIMESTAMP(3) WHERE " + match.clause, match.values);
 }

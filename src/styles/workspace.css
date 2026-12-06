@@ -330,6 +330,7 @@
 
 /* Reader Scroll Area & Floating Document Sheet */
 .reader-scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -2029,4 +2030,154 @@ mark.is-margin-hover {
     padding-inline: 12px;
     gap: 8px;
   }
+}
+
+/* ---------- GPT / Grok / Zotero-style Inline Citations & Sources Drawer ---------- */
+.cite-sup {
+  display: inline-block;
+  vertical-align: super;
+  line-height: 1;
+  margin: 0 2px;
+}
+
+.cite-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border: 1px solid var(--brand-border);
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
+}
+
+.cite-badge:hover {
+  background: var(--brand);
+  color: #ffffff;
+  border-color: var(--brand);
+  transform: translateY(-1px);
+}
+
+.cite-sources-drawer {
+  margin-top: 10px;
+}
+
+.cite-sources-drawer > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.cite-sources-drawer > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cite-sources-drawer > summary:hover {
+  background: var(--soft);
+  color: var(--fg);
+}
+
+.cite-sources-chevron {
+  transition: transform 0.16s ease;
+}
+
+.cite-sources-drawer[open] .cite-sources-chevron {
+  transform: rotate(90deg);
+}
+
+.cite-sources-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cite-source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.cite-source-chip:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+}
+
+.cite-source-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  color: var(--brand-hover);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.cite-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+
+.cite-source-page {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+/* ---------- Pasted & Attached Image Thumbnails ---------- */
+.composer-thumb,
+.attached-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.attached-image-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.attachment-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 55vh;
+  margin: 0 auto 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  object-fit: contain;
 }

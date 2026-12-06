@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { mkdir, stat, unlink, link, open } from "node:fs/promises";
+import { mkdir, stat, unlink, open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
@@ -9,6 +9,7 @@ import path from "node:path";
 import { dataDirectory, transaction } from "./connection.ts";
 import { ApiError, errorCode, validKey, requireValue } from "./values.ts";
 import { officePreview, officePreviewPath, usesOfficePreview } from "./office-preview.ts";
+import { commitFileToCas } from "./cas-store.ts";
 import { respond } from "./http-json.ts";
 import type { PreviewOptions, PreviewResponse, SessionIdentity } from "./api-contracts.ts";
 import type { DatabaseConnection, DatabasePool } from "./database-types.ts";
@@ -117,18 +118,20 @@ export async function fileRequest(pool: DatabasePool, req: IncomingMessage, res:
       }),
       handle.createWriteStream(),
     );
+    await handle.close();
+    handle = undefined;
+    const digest = incoming.digest("hex");
+    const filesRoot = path.join(dataDirectory, "files");
     await withActiveUpload(pool, identity, async conn => {
       if (existing) {
         const [[record]] = await conn.execute("SELECT document_id FROM documents WHERE document_id=? AND uploader_id=? AND deleted_at IS NULL", [user + ":" + id, user]);
         if (!record) throw new ApiError(409, "文档已移除");
       }
       try {
-        await link(tmp, file);
+        await commitFileToCas(filesRoot, tmp, file, digest, bytes);
       } catch (e) {
         if (errorCode(e) !== "EEXIST") throw e;
-        const hash = createHash("sha256");
-        for await (const chunk of createReadStream(file)) hash.update(chunk);
-        if (hash.digest("hex") !== incoming.digest("hex")) throw new ApiError(409, "这个编号已保存了另一份文件");
+        throw new ApiError(409, "这个编号已保存了另一份文件");
       }
     });
     respond(res, 200, { bytes });

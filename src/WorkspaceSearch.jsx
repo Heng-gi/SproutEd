@@ -1,7 +1,7 @@
 import React, {useEffect, useId, useState} from "react";
 import {knowledgeIsAvailable} from "./itemRecovery";
 import {api} from "./workspaceClient";
-import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal, X} from "lucide-react";
+import {BookOpen, FileText, Folder, MessageCircle, Search, ChevronDown, SlidersHorizontal} from "lucide-react";
 import {useLanguage} from "./language";
 import {findDocumentMatch} from "./studyContext";
 
@@ -10,6 +10,24 @@ const groups = [
   ["chats", "Conversations", MessageCircle], ["knowledge", "Knowledge", BookOpen],
 ];
 const normalize = value => String(value || "").normalize("NFKC").toLowerCase();
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function HighlightMatch({text, query}) {
+  const source = String(text || "");
+  const trimmed = String(query || "").trim();
+  if (!source || !trimmed) return source;
+  const tokens = [...new Set(trimmed.split(/\s+/).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!tokens.length) return source;
+  const re = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "gi");
+  const parts = source.split(re);
+  if (parts.length === 1) return source;
+  return parts.map((part, i) =>
+    i % 2 === 1 ? <mark className="search-hit" key={i}>{part}</mark> : <React.Fragment key={i}>{part}</React.Fragment>
+  );
+}
 
 function Filter({label, active, children, ...props}) {
   return <label className="search-filter" data-active={active || undefined}>
@@ -100,7 +118,8 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
       const field = key === "chats" ? "title" : "name";
       const title = display(item, field);
       const index = hit?.index ?? (term ? item.messages?.findIndex(m=>match(m.text)) ?? -1 : -1);
-      const detail = (index >= 0 && item.messages?.[index]?.text) || display(item,"description") || t(item.folder) || "";
+      const descriptionText = display(item, "description") || item.description || "";
+      const detail = (index >= 0 && item.messages?.[index]?.text) || descriptionText || t(item.folder) || "";
       const documentHit = key === "documents" ? documentHits.get(item.id) : null;
       const titleMatches = [title,item[field],aliases(item,field)].some(match);
       const otherMatches = key === "documents" ? Boolean(documentHit) :
@@ -108,11 +127,17 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
         [detail,item.description].some(match);
       if (!hit && term && !titleMatches && !otherMatches) continue;
       const pos = term ? normalize(detail).indexOf(term) : 0;
-      const start = Math.max(0,pos-25);
+      const start = Math.max(0, pos - 25);
+      const descSnippet = (key === "courses" || key === "knowledge") && descriptionText
+        ? (pos >= 0 && term ? (start ? "…" : "") + descriptionText.slice(start, start + 110) : descriptionText.slice(0, 110))
+        : "";
       const rank = normalize(title) === term ? 3 : match(title) ? 2 : 1;
-      items.push({id:item.id,title,index,time,rank,archived:!!(course.archived || item.archived),
-        page:documentHit?.page, snippet:documentHit?.snippet ?? (index >= 0 ? (start ? "…" : "") + detail.slice(start,start+110) : ""),
-        course:display(course,"name")});
+      items.push({
+        id: item.id, title, index, time, rank, archived: !!(course.archived || item.archived),
+        page: documentHit?.page,
+        snippet: documentHit?.snippet ?? (index >= 0 ? (start ? "…" : "") + detail.slice(start, start + 110) : descSnippet),
+        course: display(course, "name"),
+      });
     }
     items.sort((a,b) => (term && sort === "relevance" ? b.rank-a.rank : 0) || b.time-a.time);
     return {key,label,Icon,items:!browsing ? items.slice(0,3) : items};
@@ -128,8 +153,9 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
   return <>
     <div className="workspace-search-input">
       <Search size={21} aria-hidden="true"/>
-      <input type="search" autoFocus aria-label={t("Search workspace")}
+      <input type="text" inputMode="search" autoFocus aria-label={t("Search workspace")}
         placeholder={t("Search by keyword…")} value={query} onChange={e => setQuery(e.target.value)}/>
+      {query && <button type="button" className="search-clear-btn" onClick={() => setQuery("")}>{t("Clear")}</button>}
     </div>
     <div className="search-filter-bar">
       <Filter label={t("Course")} active={Boolean(scope)} value={scope} onChange={e => {setScope(e.target.value);setKnowledge("");}}>
@@ -151,8 +177,8 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
         data-active={archived || sort !== "relevance" || undefined} onClick={() => setAdvancedOpen(open => !open)}>
         <SlidersHorizontal size={16} aria-hidden="true"/>
       </button>
-      {filtered && <button type="button" className="search-reset" title={t("Clear filters")}
-        aria-label={t("Clear filters")} onClick={clearFilters}><X size={15} aria-hidden="true"/></button>}
+      {filtered && <button type="button" className="search-reset-text" title={t("Clear filters")}
+        onClick={clearFilters}>{t("Reset")}</button>}
     </div>
     <div className="search-advanced-panel" id={advancedId} hidden={!advancedOpen}>
       <label>{t("Knowledge points")}
@@ -178,11 +204,14 @@ export function WorkspaceSearch({db, user, courseId, openCourse, openDocument, o
       {results.map(({key, label, Icon, items}) => <section key={key}>
         {browsing && <h3>{t(label)}</h3>}
         {items.map(item => {
-          const detail = [item.archived && t("Restore to open"), key !== "courses" && item.course,
-            item.page && t("Page {page}", {page:item.page}), item.snippet].filter(Boolean).join(" · ");
+          const detailParts = [item.archived && t("Restore to open"), key !== "courses" && item.course,
+            item.page && t("Page {page}", {page:item.page}), item.snippet].filter(Boolean);
           return <button type="button" className="workspace-result" key={item.id} onClick={() => selectResult(key, item)}>
             <Icon size={18} strokeWidth={1.7} aria-hidden="true"/>
-            <span><strong>{item.title}</strong>{detail && <small>{detail}</small>}</span>
+            <span>
+              <strong><HighlightMatch text={item.title} query={query}/></strong>
+              {detailParts.length > 0 && <small><HighlightMatch text={detailParts.join(" · ")} query={query}/></small>}
+            </span>
           </button>;
         })}
       </section>)}

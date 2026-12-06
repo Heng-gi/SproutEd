@@ -148,17 +148,47 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     pass(await req("health"));
     assert.deepEqual((await req("health")).result, {status:"ok", database:"postgresql"});
     const [tables] = await pool.query("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()");
-    for (const name of ["users", "rag_chunk_embeddings", "workspace_ai_settings", ...tableNames])
+    for (const name of ["users", "rag_chunk_embeddings", "rag_vector_cache", "conversation_memory_nodes", "workspace_ai_settings", ...tableNames])
       assert.ok(
         tables.some((t) => Object.values(t)[0] === name),
         name,
       );
-    assert.equal(tableNames.length + 3, 36);
+    assert.equal(tableNames.length + 5, 38);
     {
       const restarted = await connectDatabase();
       try {
         const [migrations] = await restarted.query("SELECT version FROM ailearner_migrations");
-        assert.equal(migrations.filter(row => row.version === "001_initial.sql").length, 1);
+        assert.equal(migrations.filter(row => row.version === "001_schema.sql").length, 1);
+        const [vecCols] = await restarted.query(
+          "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'rag_chunk_embeddings'",
+        );
+        const vecColNames = vecCols.map(c => c.column_name);
+        assert.ok(vecColNames.includes("embedding_fp16") && vecColNames.includes("embedding_bq"));
+        assert.ok(!vecColNames.includes("embedding"), "legacy FP32 column should be removed in greenfield schema");
+        assert.ok(!vecColNames.includes("dimensions"), "redundant dimensions column should be normalized out (BCNF)");
+        const [removedLeft] = await restarted.query(`
+          SELECT table_name, column_name FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND (table_name, column_name) IN (
+              ('conversation_documents','primary_flag'),
+              ('conversation_highlights','origin_flag'),
+              ('knowledge_points','active_name'),
+              ('rag_chunk_embeddings','dimensions'),
+              ('rag_vector_cache','dimensions'),
+              ('question_attempts','is_correct')
+            )
+        `);
+        assert.equal(removedLeft.length, 0, "all BCNF-normalized redundant columns should be absent");
+        const [partialIdx] = await restarted.query(`
+          SELECT indexname FROM pg_indexes
+          WHERE schemaname = current_schema()
+            AND indexname IN ('conversation_documents_one_primary','conversation_highlights_one_origin','knowledge_points_active_name')
+        `);
+        assert.equal(partialIdx.length, 3, "BCNF partial unique indexes should exist");
+        const [attemptView] = await restarted.query(
+          "SELECT table_name FROM information_schema.views WHERE table_schema = current_schema() AND table_name = 'question_attempts_v'",
+        );
+        assert.equal(attemptView.length, 1, "question_attempts_v view should exist");
         const [[extension]] = await restarted.query("SELECT extname FROM pg_extension WHERE extname = 'vector'");
         assert.equal(extension.extname, "vector");
       } finally { await restarted.end(); }
@@ -271,6 +301,18 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     assert.equal((await req("ai/test", "POST", savedTarget("chat"), owner)).status, 422);
     const savedAgain = await req("ai/settings", "PUT", {...packet, revision:changed.result.revision}, owner);
     pass(savedAgain);
+    // Verify live TreeMem prefix injection for both draft follow-ups (parentId) and storage metrics without FP32 column
+    const tmRes = await req("ai/chat", "POST", {
+      ...savedTarget("chat"),
+      messages: [{role: "user", content: "Follow-up on SQL SELECT"}],
+      treeMemory: {parentId: "database-example-chat", query: "SELECT name FROM Student"},
+    }, owner);
+    pass(tmRes);
+    const tmSystem = modelCalls.at(-1).body.messages.find(m => m.role === "system" && m.content.includes("[TreeMem-Prefix:"));
+    assert.ok(tmSystem, "expected TreeMem-Prefix system message for draft child branch");
+    const metricsRes = await req("storage/metrics", "GET", undefined, owner);
+    pass(metricsRes);
+    assert.ok(metricsRes.result.treeMemory.activeNodes >= 1);
     pass(await req("account", "DELETE", {currentPassword:owner.password, confirmed:true}, owner));
     const [[deletedSettings]] = await pool.execute("SELECT COUNT(*) total FROM workspace_ai_settings WHERE user_id=?", [owner.id]);
     assert.equal(deletedSettings.total, 0);

@@ -1,11 +1,23 @@
 import {uid} from "./data.js";
 
-export const imageFileExtensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif"];
-export const documentFileTypes = [".pdf", ".ppt", ".pptx", ".doc", ".docx", ".txt", ".md", ".markdown",
-  ...imageFileExtensions.map(ext => "." + ext)].join(",");
+export const imageFileExtensions = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif"];
+export const textFileExtensions = [
+  "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml",
+  "html", "htm", "rtf", "tex", "py", "js", "jsx", "ts", "tsx",
+  "java", "c", "cpp", "h", "hpp", "sql", "sh", "css", "log",
+];
+export const spreadsheetExtensions = ["xlsx"];
+export const documentFileTypes = [
+  ".pdf", ".ppt", ".pptx", ".doc", ".docx",
+  ...spreadsheetExtensions.map(ext => "." + ext),
+  ...textFileExtensions.map(ext => "." + ext),
+  ...imageFileExtensions.map(ext => "." + ext),
+].join(",");
 export const documentType = name => name.slice(name.lastIndexOf(".") + 1).toUpperCase();
 export const supportedDocument = name => name.includes(".") && documentFileTypes.split(",").includes("." + documentType(name).toLowerCase());
 export const isImageDocument = type => imageFileExtensions.includes(type?.toLowerCase());
+export const isTextDocument = type => textFileExtensions.includes(type?.toLowerCase());
+export const isSpreadsheetDocument = type => spreadsheetExtensions.includes(type?.toLowerCase());
 export const documentMime = type => type === "PDF" ? "application/pdf" :
   isImageDocument(type) ? "image/" + (type === "JPG" ? "jpeg" : type.toLowerCase()) : "application/octet-stream";
 export const isOfficeDocument = type => ["PPT", "PPTX", "DOC", "DOCX"].includes(type);
@@ -72,7 +84,13 @@ export function matchingKnowledge(concepts, text, names = item => [item.name]) {
 // A saved course link belongs to this course. Other attachments carry their own readable copy.
 export function messageAttachment(record, courseId) {
   if (record.course === courseId) return {id:record.id, name:record.name};
-  return {id:record.course ? uid() : record.id, name:record.name, text:documentContext(record)};
+  return {
+    id: record.course ? uid() : record.id,
+    name: record.name,
+    text: documentContext(record),
+    ...(record.isImage && {isImage: true}),
+    ...(typeof record.previewUrl === "string" && record.previewUrl.startsWith("data:image/") && record.previewUrl.length <= 280000 && {previewUrl: record.previewUrl}),
+  };
 }
 
 export function documentContext(document) {

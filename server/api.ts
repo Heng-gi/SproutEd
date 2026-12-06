@@ -1,7 +1,7 @@
 import { account, changePassword, changeUsername, deleteAccount, cookie, sessionUser, signingKey } from "./accounts.ts";
 import { finishDocumentFiles, markDocumentFiles, resumeAccountFileCleanup } from "./account-files.ts";
 import { project } from "./records.ts";
-import { ApiError, errorCode, requireValue } from "./values.ts";
+import { ApiError, errorCode, requireValue, validKey } from "./values.ts";
 import { readTables, writeChanges, writePurge } from "./database.ts";
 import { workspace } from "./workspace.ts";
 import { applyWorkspaceChanges } from "../src/workspaceChanges.js";
@@ -13,6 +13,8 @@ import {canUsePrivateModels} from "./model-network.ts";
 import { transaction } from "./connection.ts";
 import { usesOfficePreview } from "./office-preview.ts";
 import { fileRequest, previewForDocument } from "./document-files.ts";
+import { getStorageMetrics, runStorageScrub } from "./storage-metrics.ts";
+import { queryTreeMemory, syncConversationTreeMemory } from "./treemem-store.ts";
 import { json, respond } from "./http-json.ts";
 import type { AccountResponse, ApiErrorResponse, ApiHandler, HealthResponse, SessionIdentity, SessionResponse, WorkspaceMutation, WorkspaceVersion } from "./api-contracts.ts";
 import type { DatabasePool } from "./database-types.ts";
@@ -77,7 +79,7 @@ export async function createApi(pool: DatabasePool, {aiOptions}: ApiOptions = {}
       if (method === "POST" && ["/api/ai/chat", "/api/ai/test", "/api/ai/models"].includes(route)) {
         const controller = new AbortController();
         res.once("close", () => controller.abort());
-        const input = await json(req, 1024 * 1024);
+        const input = await json(req, 4 * 1024 * 1024);
         return respond(res, 200, await runAI(route.split("/").at(-1), user, input, controller.signal, canUsePrivateModels(req)));
       }
       if (route === "/api/account" && method === "DELETE") {
@@ -100,6 +102,21 @@ export async function createApi(pool: DatabasePool, {aiOptions}: ApiOptions = {}
       if (fileRoute) return await fileRequest(pool, req, res, identity, fileRoute[1], Boolean(fileRoute[2]), url.searchParams.get("draftType"));
       if (route === "/api/history" && method === "GET")
         return respond(res, 200, { results: await searchHistory(pool, user, url.searchParams) });
+      if (route === "/api/storage/metrics" && method === "GET")
+        return respond(res, 200, await getStorageMetrics(pool, user));
+      if (route === "/api/storage/scrub" && method === "POST")
+        return respond(res, 200, await runStorageScrub());
+      const treeMemRoute = /^\/api\/treemem\/([^/]+)$/.exec(route);
+      if (treeMemRoute && method === "GET") {
+        requireValue(validKey(treeMemRoute[1]), "对话编号无效");
+        const q = (url.searchParams.get("q") || "").slice(0, 2000);
+        const rawBudget = Number(url.searchParams.get("budget") || 1200);
+        const tokenBudget = Number.isFinite(rawBudget) ? Math.min(8000, Math.max(200, Math.round(rawBudget))) : 1200;
+        const includeSiblings = url.searchParams.get("siblings") !== "0";
+        const result = await queryTreeMemory(pool, user, treeMemRoute[1], q, { tokenBudget, includeSiblings });
+        if (!result) throw new ApiError(404, "未找到该层级对话记忆节点");
+        return respond(res, 200, result);
+      }
       if (route === "/api/workspace" && method === "GET") {
         const value = await transaction(pool, async (conn) => {
           const [[u]] = await conn.execute<WorkspaceRow>(
@@ -169,6 +186,7 @@ export async function createApi(pool: DatabasePool, {aiOptions}: ApiOptions = {}
             const documents: OfficeDocument[] = prior.documents;
             newOffice = documents.filter(doc => !originalDocumentIds.has(doc.id) && !doc.trash && !doc.demo && usesOfficePreview(doc.type));
           }
+          await syncConversationTreeMemory(conn, user, prior);
           await conn.execute(
             "UPDATE users SET workspace_version=workspace_version+1,last_mutation_id=?,preferences=? WHERE user_id=?",
             [mutation, JSON.stringify(prior.settings), user],

@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {branchAncestors, branchContext, courseDocumentIds, courseLearningEvidence, courseMemory, tutorMemory, weaknessCandidates} from "../src/learningMemory.js";
+import {branchAncestors, branchContext, courseDocumentIds, courseInventory, courseLearningEvidence, courseMemory, tutorMemory, weaknessCandidates, workspaceInventory} from "../src/learningMemory.js";
 import {pageIndex, uniqueExerciseDrafts, parseGeneratedExercises, structureImportedQuestion} from "../src/practiceAutomation.js";
-import {retrieveCourse} from "../server/retrieval.ts";
+import {extractRequestedPages, retrieveCourse} from "../server/retrieval.ts";
+import {extractInlineCitations} from "../src/citations.js";
 import {searchQuestions} from "../server/question-search.ts";
 import {defaultRetrieval} from "../src/modelSettings.js";
 
@@ -112,4 +113,103 @@ test("online sources use the submitted search terms and reject untrusted hosts a
     ["https://ocw.mit.edu/exams", "MIT OpenCourseWare"],
     ["https://www.neea.edu.cn/materials", "教育部教育考试院"],
   ]);
+});
+
+test("explicit page queries pin exact page chunks, report missing pages, and inherit ancestor documents", async () => {
+  assert.deepEqual(extractRequestedPages("第11页讲啥了"), [11]);
+  assert.deepEqual(extractRequestedPages("请解读第 50 页和第51页"), [50, 51]);
+  assert.deepEqual(extractRequestedPages("Explain slides 11-13 and p.20"), [11, 12, 13, 20]);
+
+  const pool = {execute: async (sql) => {
+    if (sql.includes("FROM courses")) return [[{course_id: "u:c1"}]];
+    return [[
+      {chunk_id: "c3", chunk_index: 0, page_number: 3, content: "第3页目录概览", title: "第1章 绪论.pptx"},
+      {chunk_id: "c11", chunk_index: 1, page_number: 11, content: "关系模型与三维模式架构", title: "第1章 绪论.pptx"},
+      {chunk_id: "c40", chunk_index: 2, page_number: 40, content: "数据仓库架构", title: "第1章 绪论.pptx"},
+    ]];
+  }};
+  const hits11 = await retrieveCourse(pool, "u", "c1", "第11页讲啥了", defaultRetrieval, {}, {}, ["d1"]);
+  assert.equal(hits11[0].page, 11);
+  assert.match(hits11[0].text, /关系模型/);
+
+  const hits50 = await retrieveCourse(pool, "u", "c1", "第50页讲啥了", defaultRetrieval, {}, {}, ["d1"]);
+  assert.ok(hits50.some(p => p.document === "Retrieval Notice" && /\[50\]/.test(p.text)));
+
+  // Child / grandchild inherits ancestor root doc
+  const docs = [{id: "doc-root", course: "c1"}, {id: "doc-other", course: "c1"}];
+  const ancestors = [{id: "p1", course: "c1", doc: null}, {id: "root", course: "c1", doc: "doc-root"}];
+  assert.deepEqual(courseDocumentIds({id: "grand", course: "c1", doc: null}, [], docs, ancestors), ["doc-root"]);
+
+  // Course and workspace inventory accurately count PPTX/PDF/PNG for overview questions
+  const invState = {
+    courses: [{id: "c1", name: "数据库"}],
+    documents: [
+      {id: "1", course: "c1", name: "第1章.pptx", type: "PPTX"},
+      {id: "2", course: "c1", name: "第2章.pptx", type: "PPTX"},
+      {id: "3", course: "c1", name: "实验.pdf", type: "PDF"},
+    ],
+    knowledge: [],
+    exercises: [],
+  };
+  assert.equal(courseInventory(invState, "c1").byType.PPTX, 2);
+  assert.equal(workspaceInventory(invState).totalDocuments, 3);
+});
+
+test("inline citation parser turns model and Chinese citations into compact clickable badges", () => {
+  const docs = [{id: "doc-1", name: "第1章 绪论.pptx"}];
+  const sample = "核心是数据仓库架构（来源：《第1章 绪论.pptx》第40页），并参考了[cite:第1章 绪论.pptx|p.11]。";
+  const parsed = extractInlineCitations(sample, docs, "doc-1");
+  assert.equal(parsed.citations.length, 2);
+  assert.deepEqual(parsed.citations.map(c => [c.docId, c.page]), [["doc-1", 40], ["doc-1", 11]]);
+  assert.match(parsed.text, /\[1\]\(#ail-cite-0\)/);
+  assert.match(parsed.text, /\[2\]\(#ail-cite-1\)/);
+});
+
+test("multimodal vision + OCR dual-track sends images to vision models, skips for DeepSeek, and auto-falls back on 400", async () => {
+  const {invokeModel, modelRequest, supportsVisionInput} = await import("../src/modelApi.js");
+  const sampleImg = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+  const msgs = [{role: "user", content: "Explain this slide\n<document>\nscreenshot.jpg\nOCR text\n</document>", images: [sampleImg]}];
+
+  assert.equal(supportsVisionInput("openai", "gpt-4o"), true);
+  assert.equal(supportsVisionInput("anthropic", "claude-3-7-sonnet"), true);
+  assert.equal(supportsVisionInput("gemini", "gemini-2.5-flash"), true);
+  assert.equal(supportsVisionInput("openai", "deepseek-chat"), false);
+  assert.equal(supportsVisionInput("openai", "deepseek-reasoner"), false);
+
+  // OpenAI vision gets BOTH text + image_url
+  const oaiReq = modelRequest({protocol: "openai", baseUrl: "https://api.openai.com/v1", auth: "bearer"}, {purpose: "chat", modelName: "gpt-4o"}, "k", msgs);
+  assert.ok(Array.isArray(oaiReq.body.messages[0].content));
+  assert.equal(oaiReq.body.messages[0].content[0].type, "text");
+  assert.equal(oaiReq.body.messages[0].content[1].type, "image_url");
+
+  // DeepSeek proactively receives pure text+OCR (no image_url)
+  const dsReq = modelRequest({protocol: "openai", baseUrl: "https://api.deepseek.com/v1", auth: "bearer"}, {purpose: "chat", modelName: "deepseek-chat"}, "k", msgs);
+  assert.equal(typeof dsReq.body.messages[0].content, "string");
+
+  // Anthropic & Gemini receive native image blocks + text
+  const claudeReq = modelRequest({protocol: "anthropic", baseUrl: "https://api.anthropic.com/v1", auth: "x-api-key"}, {purpose: "chat", modelName: "claude-3-7-sonnet"}, "k", msgs);
+  assert.equal(claudeReq.body.messages[0].content[0].type, "image");
+  const gemReq = modelRequest({protocol: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", auth: "x-goog-api-key"}, {purpose: "chat", modelName: "gemini-2.5-flash"}, "k", msgs);
+  assert.ok(gemReq.body.contents[0].parts.some(p => p.inlineData?.mimeType === "image/jpeg"));
+
+  // Unrecognized custom model rejecting image_url with HTTP 400 automatically retries with text+OCR and succeeds
+  const calls = [];
+  const reply = await invokeModel(
+    {protocol: "openai", baseUrl: "https://custom.example.test/v1", auth: "bearer"},
+    {purpose: "chat", modelName: "my-custom-text-model"},
+    "k",
+    msgs,
+    {
+      fetcher: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        calls.push(body.messages[0].content);
+        if (Array.isArray(body.messages[0].content)) return new Response("bad", {status: 400});
+        return Response.json({choices: [{message: {content: "OCR fallback answer"}}]});
+      },
+    },
+  );
+  assert.equal(calls.length, 2);
+  assert.ok(Array.isArray(calls[0]));
+  assert.equal(typeof calls[1], "string");
+  assert.equal(reply, "OCR fallback answer");
 });

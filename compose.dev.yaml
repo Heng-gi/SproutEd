@@ -1,3 +1,4 @@
+# Local development override: publishes PostgreSQL on localhost for host-side tests & Vite dev.
 services:
   postgres:
     ports:

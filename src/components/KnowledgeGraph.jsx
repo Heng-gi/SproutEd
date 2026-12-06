@@ -119,8 +119,8 @@ function computeLayout(nodes, edges) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-      const targetLen = edge.kind === "related" ? idealLink * 0.92 : idealLink;
-      const strength = edge.kind === "related" ? 0.055 : 0.045;
+      const targetLen = edge.kind === "related" ? idealLink * 0.92 : edge.kind === "chat-tree" ? idealLink * 0.78 : idealLink;
+      const strength = edge.kind === "related" ? 0.055 : edge.kind === "chat-tree" ? 0.065 : 0.045;
       const pull = (dist - targetLen) * strength * cooling;
       const fx = (dx / dist) * pull;
       const fy = (dy / dist) * pull;
@@ -213,6 +213,52 @@ export function KnowledgeGraph({
       edges.push({ id: key, source, target, kind });
     };
 
+    const ensureDocNode = (doc) => {
+      if (!doc || !showDocs) return null;
+      const dNodeId = "d:" + doc.id;
+      if (!seenDocs.has(dNodeId)) {
+        seenDocs.add(dNodeId);
+        nodes.push({
+          id: dNodeId,
+          kind: "document",
+          rawId: doc.id,
+          item: doc,
+          label: doc.name,
+          docType: doc.type,
+          degree: 0,
+        });
+      }
+      return dNodeId;
+    };
+
+    const ensureChatNode = (chat) => {
+      if (!chat || !showChats) return null;
+      const cNodeId = "c:" + chat.id;
+      if (!seenChats.has(cNodeId)) {
+        seenChats.add(cNodeId);
+        nodes.push({
+          id: cNodeId,
+          kind: "conversation",
+          rawId: chat.id,
+          item: chat,
+          label: display(chat, "title"),
+          degree: 0,
+        });
+      }
+      return cNodeId;
+    };
+
+    const rootDocOfChat = (chat) => {
+      const visited = new Set();
+      let cur = chat;
+      while (cur && !visited.has(cur.id)) {
+        visited.add(cur.id);
+        if (cur.doc && docById.has(cur.doc)) return docById.get(cur.doc);
+        cur = cur.parent ? chatById.get(cur.parent) : null;
+      }
+      return null;
+    };
+
     for (const k of knowledge) {
       const kNodeId = "k:" + k.id;
       nodes.push({
@@ -228,48 +274,56 @@ export function KnowledgeGraph({
 
       if (showDocs) {
         for (const docId of k.docs || []) {
-          const doc = docById.get(docId);
-          if (!doc) continue;
-          const dNodeId = "d:" + doc.id;
-          if (!seenDocs.has(dNodeId)) {
-            seenDocs.add(dNodeId);
-            nodes.push({
-              id: dNodeId,
-              kind: "document",
-              rawId: doc.id,
-              item: doc,
-              label: doc.name,
-              docType: doc.type,
-              degree: 0,
-            });
-          }
-          addEdge(kNodeId, dNodeId, "doc");
+          const dNodeId = ensureDocNode(docById.get(docId));
+          if (dNodeId) addEdge(kNodeId, dNodeId, "doc");
         }
       }
 
       if (showChats) {
         for (const chatId of k.chats || []) {
-          const chat = chatById.get(chatId);
-          if (!chat) continue;
-          const cNodeId = "c:" + chat.id;
-          if (!seenChats.has(cNodeId)) {
-            seenChats.add(cNodeId);
-            nodes.push({
-              id: cNodeId,
-              kind: "conversation",
-              rawId: chat.id,
-              item: chat,
-              label: display(chat, "title"),
-              degree: 0,
-            });
-          }
-          addEdge(kNodeId, cNodeId, "chat");
+          const cNodeId = ensureChatNode(chatById.get(chatId));
+          if (cNodeId) addEdge(kNodeId, cNodeId, "chat");
         }
       }
 
       for (const relId of k.related || []) {
         if (knowledgeById.has(relId) && relId !== k.id) {
           addEdge(kNodeId, "k:" + relId, "related");
+        }
+      }
+    }
+
+    // Include course conversations anchored to displayed documents and their parent/child branches,
+    // and connect Document <-> Conversation (including child/grandchild chats) and Parent <-> Child conversations.
+    if (showChats) {
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        for (const chat of chats) {
+          const cNodeId = "c:" + chat.id;
+          const doc = rootDocOfChat(chat);
+          const docVisible = doc && seenDocs.has("d:" + doc.id);
+          const parentVisible = chat.parent && seenChats.has("c:" + chat.parent);
+          const hasVisibleChild = !seenChats.has(cNodeId) && chats.some((child) => child.parent === chat.id && seenChats.has("c:" + child.id));
+          if (!seenChats.has(cNodeId) && (docVisible || parentVisible || hasVisibleChild)) {
+            ensureChatNode(chat);
+            expanded = true;
+          }
+        }
+      }
+
+      for (const chat of chats) {
+        const cNodeId = "c:" + chat.id;
+        if (!seenChats.has(cNodeId)) continue;
+        if (chat.parent && seenChats.has("c:" + chat.parent)) {
+          addEdge("c:" + chat.parent, cNodeId, "chat-tree");
+        }
+        if (showDocs) {
+          const doc = rootDocOfChat(chat);
+          if (doc) {
+            const dNodeId = ensureDocNode(doc);
+            if (dNodeId) addEdge(dNodeId, cNodeId, "doc-chat");
+          }
         }
       }
     }

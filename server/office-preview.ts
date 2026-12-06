@@ -11,6 +11,7 @@ import {tmpdir} from "node:os";
 import path from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {ApiError, errorCode} from "./values.ts";
+import {storeCasPreview, tryPublishCasPreview} from "./cas-store.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const formats = new Set(["DOC", "DOCX", "PPT", "PPTX"]);
@@ -53,6 +54,9 @@ function runConverter(executable: string, args: string[], cwd: string) {
 }
 
 async function convert(original: string, type: string, target: string, publish: PublishPreview) {
+  const filesRoot = path.dirname(path.dirname(original));
+  const cached = await tryPublishCasPreview(filesRoot, original, target, publish);
+  if (cached.hit) return target;
   const scratch = await mkdtemp(path.join(tmpdir(), "ail-office-"));
   const profile = path.join(scratch, "profile");
   const input = path.join(scratch, "document." + type.toLowerCase());
@@ -67,7 +71,7 @@ async function convert(original: string, type: string, target: string, publish: 
     await mkdir(path.join(profile, "user"), {recursive:true});
     await writeFile(path.join(profile, "user", "registrymodifications.xcu"),
       '<?xml version="1.0" encoding="UTF-8"?>' +
-      '<oor:items xmlns:oor="http://openoffice.org/2001/registry">' +
+      '<oor:items xmlns:oor="http://openoffice.org/registry">' +
       '<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>' +
       '</oor:items>');
     const filter = type.startsWith("PPT") ? "impress_pdf_Export" : "writer_pdf_Export";
@@ -87,6 +91,7 @@ async function convert(original: string, type: string, target: string, publish: 
       if (!bytes.equals(Buffer.from("%PDF-"))) throw new ApiError(422, "LibreOffice did not produce a valid PDF preview.");
       if (size > 96 * 1024 * 1024) throw new ApiError(413, "The generated preview exceeds 96 MB. Download the original to read it.");
     } finally { await file.close(); }
+    if (cached.sha256) await storeCasPreview(filesRoot, cached.sha256, output).catch(() => {});
     await publish(async () => {
       await copyFile(output, staged);
       await rename(staged, target);

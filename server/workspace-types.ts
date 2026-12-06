@@ -32,7 +32,7 @@ export type MessageQuote = {
 };
 export type WorkspaceMessage = {
   id?: string; text: string; role: string; createdAt?: number | null; parentId?: string; modelId?: string;
-  documents?: {id: string; name: string; text?: string}[];
+  documents?: {id: string; name: string; text?: string; isImage?: boolean; previewUrl?: string}[];
   sources?: {doc: string; page?: number}[];
   refs?: MessageQuote[];
 };

@@ -1,8 +1,8 @@
 import React, {useEffect, useRef, useState} from "react";
 import {Check, FileText, Upload} from "lucide-react";
 import {useLanguage} from "./language";
-import {readLearningDocument} from "./exerciseFiles";
-import {documentContext, excerpt} from "./studyContext";
+import {createImagePreviewUrl, readLearningDocument} from "./exerciseFiles";
+import {documentContext, documentFileTypes, documentType, excerpt, isImageDocument} from "./studyContext";
 import {uid} from "./data";
 
 export function AttachmentPicker({courses, courseId, documents, attachments, indexing, files, toggle, addFiles, close}) {
@@ -26,8 +26,17 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
     try {
       const result = [];
       for (const file of selected) {
-        const text = await readLearningDocument(file, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]));
-        result.push({id:uid(), name:file.name, text:excerpt(text, 32000)});
+        const isImg = isImageDocument(documentType(file.name));
+        const previewUrl = isImg ? await createImagePreviewUrl(file) : null;
+        let text = "";
+        try {
+          text = await readLearningDocument(file, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]));
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          if (!isImg) throw err;
+          text = `[Attached image: ${file.name} (no readable text recognized via OCR)]`;
+        }
+        result.push({id:uid(), name:file.name, text:excerpt(text, 32000), ...(previewUrl && {previewUrl, isImage:true})});
       }
       if (!controller.signal.aborted) addFiles(result);
     } catch {
@@ -43,7 +52,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
         <Upload size={16}/>{t("Attach local files")}
       </button>
       <span>{t("{count} of 4 attached", {count:attachments.length})}</span>
-      <input ref={input} type="file" hidden multiple accept=".pdf,.pptx,.docx,.txt,.md" onChange={e => {
+      <input ref={input} type="file" hidden multiple accept={documentFileTypes} onChange={e => {
         const selected = Array.from(e.target.files);
         e.target.value = "";
         void readFiles(selected);

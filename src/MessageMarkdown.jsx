@@ -1,8 +1,9 @@
-import React, {useState} from "react";
+import React, {useMemo, useState} from "react";
 import ReactMarkdown from "react-markdown";
-import {Check, Copy} from "lucide-react";
+import {BookOpen, Check, ChevronRight, Copy, FileText} from "lucide-react";
 import {useLanguage} from "./language";
 import {markMessage, messageRehype, messageRemark, normalizeMathDelimiters} from "./messageMarkdownPipeline.js";
+import {extractInlineCitations} from "./citations.js";
 
 function CodeBlock({node, children}) {
   const {t} = useLanguage();
@@ -28,14 +29,48 @@ function CodeBlock({node, children}) {
   </div>;
 }
 
-export function MessageMarkdown({text, highlights, choicesById, onOpenHighlight, onMouseUp, onKeyUp, preserveLineBreaks}) {
+export function MessageMarkdown({
+  text,
+  highlights,
+  choicesById,
+  onOpenHighlight,
+  onMouseUp,
+  onKeyUp,
+  preserveLineBreaks,
+  citationDocs,
+  defaultDocId,
+  onOpenSource,
+}) {
   const {t} = useLanguage();
+  const {renderedText, citations} = useMemo(() => {
+    if (!onOpenSource || !citationDocs?.length) {
+      return {renderedText: text, citations: []};
+    }
+    const parsed = extractInlineCitations(text, citationDocs, defaultDocId);
+    return {renderedText: parsed.text, citations: parsed.citations};
+  }, [text, citationDocs, defaultDocId, onOpenSource]);
+
   return <div className="message-body message-markdown" data-line-breaks={preserveLineBreaks || undefined} onMouseUp={onMouseUp} onKeyUp={onKeyUp}>
-    <ReactMarkdown skipHtml remarkPlugins={messageRemark} rehypePlugins={[...messageRehype, [markMessage, {highlights, choicesById, source:text}]]}
+    <ReactMarkdown skipHtml remarkPlugins={messageRemark} rehypePlugins={[...messageRehype, [markMessage, {highlights, choicesById, source:renderedText}]]}
       components={{
         pre:CodeBlock,
         table:({node, ...props}) => <div className="message-table" tabIndex={0} role="region" aria-label={t("Message table")}><table {...props}/></div>,
-        a:({node, ...props}) => <a {...props} target="_blank" rel="noopener noreferrer"/>,
+        a:({node, href, children, ...props}) => {
+          if (href && href.startsWith("#ail-cite-") && onOpenSource) {
+            const idx = Number(href.slice("#ail-cite-".length));
+            const cite = citations[idx];
+            if (cite) {
+              const tip = `${cite.docName} · ${t("Page {page}", {page: cite.page})}`;
+              return <sup className="cite-sup"><button type="button" className="cite-badge" title={tip} aria-label={tip}
+                onClick={event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onOpenSource(cite.docId, cite.page);
+                }}>{cite.index}</button></sup>;
+            }
+          }
+          return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        },
         mark:({children, ...props}) => {
           const ids = JSON.parse(props["data-highlight-ids"]);
           const count = props["data-highlight-count"];
@@ -57,6 +92,26 @@ export function MessageMarkdown({text, highlights, choicesById, onOpenHighlight,
               onClick={event => {event.preventDefault(); event.stopPropagation(); onOpenHighlight(ids);}}/></i>}
           </mark>;
         },
-      }}>{normalizeMathDelimiters(text)}</ReactMarkdown>
+      }}>{normalizeMathDelimiters(renderedText)}</ReactMarkdown>
+    {citations.length > 0 && onOpenSource && (
+      <details className="cite-sources-drawer">
+        <summary>
+          <BookOpen size={13} aria-hidden="true"/>
+          <span>{t("Sources ({count})", {count: citations.length})}</span>
+          <ChevronRight size={13} className="cite-sources-chevron" aria-hidden="true"/>
+        </summary>
+        <div className="cite-sources-list">
+          {citations.map(cite => (
+            <button key={`${cite.docId}:${cite.page}`} type="button" className="cite-source-chip"
+              onClick={() => onOpenSource(cite.docId, cite.page)}>
+              <span className="cite-source-num">{cite.index}</span>
+              <FileText size={13} aria-hidden="true"/>
+              <span className="cite-source-name">{cite.docName}</span>
+              <span className="cite-source-page">{t("Page {page}", {page: cite.page})}</span>
+            </button>
+          ))}
+        </div>
+      </details>
+    )}
   </div>;
 }

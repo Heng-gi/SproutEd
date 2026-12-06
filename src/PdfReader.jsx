@@ -2,6 +2,21 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { getDocument, GlobalWorkerOptions, TextLayer } from "pdfjs-dist";
 import workerSource from "pdfjs-dist/build/pdf.worker.min.mjs?raw";
 import { resolveHighlights, highlightSegments } from "./highlights";
+import { workspaceZoom } from "./theme";
+
+function offsetTopInScrollContainer(container, target) {
+  let top = 0;
+  let node = target;
+  while (node && node !== container) {
+    top += node.offsetTop;
+    node = node.offsetParent;
+  }
+  if (node === container) return top;
+  const zoom = workspaceZoom();
+  const cRect = container.getBoundingClientRect();
+  const tRect = target.getBoundingClientRect();
+  return container.scrollTop + (tRect.top - cRect.top) / zoom;
+}
 
 // The preview can be opened directly from Finder, with no CDN or web server.
 GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
@@ -301,7 +316,7 @@ export function PdfReader({
     };
   }, [file, continuous]);
 
-  // Continuous mode: scroll to target page on initial load or explicit pageJump (< / > / input / outline)
+  // Continuous mode: jump cleanly to target page on initial load or explicit pageJump (citations / < > / input / outline)
   useEffect(() => {
     if (!continuous || !pdf || !width) return;
     const container = host.current?.closest(".reader-scroll");
@@ -312,15 +327,33 @@ export function PdfReader({
     const shouldJump = !initialScrolled.current || pageJump > 0;
     if (!shouldJump) return;
 
-    const smooth = initialScrolled.current;
+    const isExplicitJump = initialScrolled.current && pageJump > 0;
     initialScrolled.current = true;
-    programmaticUntil.current = Date.now() + 650;
+    visibleRatios.current.clear();
+    programmaticUntil.current = Date.now() + 800;
 
-    const containerRect = container.getBoundingClientRect();
-    const slotRect = slot.getBoundingClientRect();
-    const offset = container.scrollTop + (slotRect.top - containerRect.top) - 12;
-    container.scrollTo({ top: Math.max(0, offset), behavior: smooth ? "smooth" : "auto" });
+    const alignToSlot = () => {
+      const targetTop = Math.max(0, offsetTopInScrollContainer(container, slot) - 12);
+      container.scrollTop = targetTop;
+    };
+
+    alignToSlot();
+    // Re-align once on the next frame in case newly mounted page slots adjust layout height
+    const raf = requestAnimationFrame(() => {
+      alignToSlot();
+      if (isExplicitJump) {
+        const sheet = slot.querySelector(".pdf-sheet");
+        sheet?.animate?.(
+          [
+            { boxShadow: "0 0 0 3px var(--brand)" },
+            { boxShadow: "0 0 0 0 transparent" },
+          ],
+          { duration: 900, easing: "ease-out" },
+        );
+      }
+    });
     ready.current?.();
+    return () => cancelAnimationFrame(raf);
   }, [continuous, pdf, width, pageJump]);
 
   // Continuous mode: keyboard Left/Right & horizontal trackpad swipe for page flipping

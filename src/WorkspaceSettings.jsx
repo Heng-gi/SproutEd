@@ -1,5 +1,5 @@
-import React from "react";
-import {ArrowLeft, Brain, Download, Info, Languages, PanelTop, Sparkles, Trash2, Vault} from "lucide-react";
+import React, {useEffect, useState} from "react";
+import {ArrowLeft, Brain, Download, HardDrive, Info, Languages, PanelTop, ShieldCheck, Sparkles, Trash2, Vault} from "lucide-react";
 import {useLanguage} from "./language";
 import {AIModelSettings} from "./AIModelSettings";
 import {textSizes, readingSize} from "./theme";
@@ -22,8 +22,43 @@ function Row({label, detail, children}) {
   </div>;
 }
 
+function formatBytes(bytes) {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes, idx = 0;
+  while (value >= 1024 && idx < units.length - 1) { value /= 1024; idx += 1; }
+  return `${value >= 100 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
+}
+
 export function WorkspaceSettings({connected, modelUser, section, setSection, returnToQuestion, preferences, themeColor, changePreference, resetAccent, exportData, openTrash, modelConfig, updateModelConfig, apiKeys, saveProfile}) {
   const {t, language, toggleLanguage} = useLanguage();
+  const [storageMetrics, setStorageMetrics] = useState(null);
+  const [scrubbing, setScrubbing] = useState(false);
+  const [scrubReport, setScrubReport] = useState(null);
+
+  useEffect(() => {
+    if (!connected || section !== "Privacy & data") return;
+    let active = true;
+    fetch("/api/storage/metrics", {credentials:"same-origin"})
+      .then(res => res.ok ? res.json() : null)
+      .then(data => { if (active && data) setStorageMetrics(data); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [connected, section]);
+
+  async function runIntegrityScrub() {
+    setScrubbing(true);
+    try {
+      const res = await fetch("/api/storage/scrub", {method:"POST", credentials:"same-origin"});
+      if (res.ok) {
+        setScrubReport(await res.json());
+        const mRes = await fetch("/api/storage/metrics", {credentials:"same-origin"});
+        if (mRes.ok) setStorageMetrics(await mRes.json());
+      }
+    } finally {
+      setScrubbing(false);
+    }
+  }
 
   function content() {
     switch (section) {
@@ -64,6 +99,59 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
       case "Learning memory": return <LearnerProfileForm preferences={preferences} save={saveProfile}/>;
       case "Privacy & data": return <>
         <p className="settings-note">{t(connected ? "Your course data is stored in PostgreSQL. Uploaded originals are stored on the server." : "Workspace data is stored in this browser. When you use a configured model, the request goes to its API. Keys are excluded from workspace exports.")}</p>
+        {connected && storageMetrics && <>
+          <Row
+            label={t("Content-addressed storage")}
+            detail={t("{files} files · {logical} logical / {physical} physical ({ratio}x dedup, {saved}% saved)", {
+              files: storageMetrics.objectStorage.logicalFiles,
+              logical: formatBytes(storageMetrics.objectStorage.logicalBytes),
+              physical: formatBytes(storageMetrics.objectStorage.physicalBytes),
+              ratio: storageMetrics.objectStorage.deduplicationRatio,
+              saved: storageMetrics.objectStorage.savedPercent,
+            })}
+          >
+            <span className="settings-note"><HardDrive size={15} style={{verticalAlign:"text-bottom", marginRight:4}}/>CAS SHA-256</span>
+          </Row>
+          <Row
+            label={t("Vector & retrieval storage")}
+            detail={t("{chunks} chunks · 1-bit BQ {bq}x · FP16 saves {fp16}% · {hits} dedup hits · BM25 cache {bm25}%", {
+              chunks: storageMetrics.vectorStorage.indexedChunks,
+              bq: storageMetrics.vectorStorage.bqCompressionRatio || 0,
+              fp16: storageMetrics.vectorStorage.fp16CompressionSavingPercent,
+              hits: storageMetrics.vectorStorage.vectorPoolDedupHits,
+              bm25: storageMetrics.retrievalCache.bm25HitRatePercent,
+            })}
+          >
+            <span className="settings-note">1-bit + FP16</span>
+          </Row>
+          {storageMetrics.treeMemory && <Row
+            label={t("TreeMem hierarchical memory")}
+            detail={t("{nodes} nodes (max depth {depth}) · CoW saves {saved}% · {shared} sibling branches share KV prefix", {
+              nodes: storageMetrics.treeMemory.activeNodes,
+              depth: storageMetrics.treeMemory.maxDepth,
+              saved: storageMetrics.treeMemory.cowStorageSavingPercent,
+              shared: storageMetrics.treeMemory.siblingBranchesSharingPrefix,
+            })}
+          >
+            <span className="settings-note">CoW-Merkle</span>
+          </Row>}
+          <Row
+            label={t("Integrity check & GC")}
+            detail={scrubReport
+              ? t("Verified {verified}/{scanned} blobs ({corrupted} corrupted) in {ms} ms · reclaimed {reclaimed}", {
+                  verified: scrubReport.verifiedBlobs,
+                  scanned: scrubReport.scannedBlobs,
+                  corrupted: scrubReport.corruptedBlobs.length,
+                  ms: scrubReport.durationMs,
+                  reclaimed: formatBytes(scrubReport.gcReclaimedBytes),
+                })
+              : t("Verify on-disk SHA-256 digests and reclaim unreferenced CAS blobs.")}
+          >
+            <button type="button" className="setting-button" disabled={scrubbing} onClick={runIntegrityScrub}>
+              <ShieldCheck size={16}/>{t(scrubbing ? "Verifying…" : "Run integrity check")}
+            </button>
+          </Row>
+        </>}
         <Row label={t("Workspace export")}>
           <button className="setting-button" onClick={exportData}><Download size={16}/>{t("Export ZIP + JSON")}</button>
         </Row>

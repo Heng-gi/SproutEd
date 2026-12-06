@@ -158,6 +158,8 @@ export function workspace(t: StoredTables, preferences: unknown): WorkspaceState
             id: p.metadata.id,
             name: p.metadata.name,
             ...(p.metadata.copy && { text: p.content }),
+            ...(p.metadata.isImage && { isImage: true }),
+            ...(typeof p.metadata.previewUrl === "string" && { previewUrl: p.metadata.previewUrl }),
           });
         }
       for (const r of refs(m.message_id).sort(

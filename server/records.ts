@@ -299,7 +299,13 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
           part_index: j,
           part_type: "file",
           content: doc.text || doc.id,
-          metadata: { id: doc.id, name: doc.name, copy: !!doc.text },
+          metadata: {
+            id: doc.id,
+            name: doc.name,
+            copy: !!doc.text,
+            ...(doc.isImage && { isImage: true }),
+            ...(typeof doc.previewUrl === "string" && doc.previewUrl.startsWith("data:image/") && doc.previewUrl.length <= 280000 && { previewUrl: doc.previewUrl }),
+          },
         });
       }
       for (const [j, ref] of (m.sources || []).entries()) {

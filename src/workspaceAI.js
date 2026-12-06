@@ -6,8 +6,8 @@ async function callAI(user, action, input, signal) {
   return result;
 }
 
-export function askWorkspaceModel(user, connection, model, key, messages, signal, retrieval) {
-  return user ? callAI(user, "chat", {connection, model, key, messages, retrieval}, signal)
+export function askWorkspaceModel(user, connection, model, key, messages, signal, retrieval, treeMemory) {
+  return user ? callAI(user, "chat", {connection, model, key, messages, retrieval, ...(treeMemory && {treeMemory})}, signal)
     : invokeModel(connection, model, key, messages, {signal});
 }
 

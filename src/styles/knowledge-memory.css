@@ -718,14 +718,30 @@ dialog:has(.memory-modal-body) {
   stroke-width: 1.9px;
 }
 
+.kg-edge-doc-chat {
+  stroke: color-mix(in srgb, var(--brand) 36%, #7a5ec4);
+  stroke-width: 1.55px;
+  stroke-dasharray: 4 3;
+}
+
+.kg-edge-chat-tree {
+  stroke: color-mix(in srgb, #7a5ec4 65%, var(--line-strong));
+  stroke-width: 1.85px;
+}
+
 .kg-edge.is-highlighted {
   stroke: var(--brand);
   stroke-width: 2.5px;
   opacity: 1;
 }
 
-.kg-edge-chat.is-highlighted {
+.kg-edge-chat.is-highlighted,
+.kg-edge-chat-tree.is-highlighted {
   stroke: #7a5ec4;
+}
+
+.kg-edge-doc-chat.is-highlighted {
+  stroke: var(--brand);
 }
 
 .kg-edge-related.is-highlighted {

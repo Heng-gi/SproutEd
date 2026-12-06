@@ -2,9 +2,13 @@
 .local
 node_modules
 dist
+docs
+tests
+qa
 .env
 .env.*
 *.key
 *.pem
 *.log
-qa
+preview.html
+design-qa.md

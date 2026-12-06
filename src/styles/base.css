@@ -693,28 +693,64 @@ dialog .course-description-input {
   margin-left: 10px;
 }
 
-/* ---------- Background Tasks Dock (Lower-Right) ---------- */
+/* ---------- Background Tasks Dock (Lower-Right, Draggable) ---------- */
 .background-tasks {
   position: fixed;
   z-index: 48;
-  right: max(20px, env(safe-area-inset-right));
-  bottom: max(20px, env(safe-area-inset-bottom));
+  right: 10px;
+  bottom: 10px;
   display: grid;
   justify-items: end;
-  gap: 10px;
+  gap: 8px;
+  touch-action: none;
+}
+
+.background-tasks.is-dragging {
+  user-select: none;
 }
 
 .task-trigger {
   position: relative;
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 38px;
+  height: 38px;
   border: 1px solid var(--line);
   border-radius: 50%;
   background: var(--bg);
   color: var(--fg);
   box-shadow: var(--shadow-md);
+  cursor: grab;
+  opacity: 0.92;
+  transition: opacity 0.16s ease, background 0.16s ease;
+}
+
+.task-trigger:hover {
+  opacity: 1;
+}
+
+.background-tasks.is-dragging .task-trigger,
+.background-tasks.is-dragging .task-drag-handle,
+.background-tasks.is-dragging .task-panel-head {
+  cursor: grabbing;
+}
+
+.task-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px 0 8px;
+  color: var(--muted);
+  cursor: grab;
+  align-self: stretch;
+}
+
+.task-drag-handle:hover {
+  color: var(--fg);
+}
+
+.task-panel-head {
+  cursor: grab;
 }
 
 .task-trigger:hover,

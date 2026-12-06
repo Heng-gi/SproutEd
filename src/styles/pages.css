@@ -507,11 +507,44 @@
   margin-bottom: 14px;
 }
 
-.summary-preview > p {
+.summary-regen-btn {
+  color: var(--brand);
+  border-radius: 999px;
+}
+
+.summary-regen-btn:hover {
+  background: var(--brand-soft);
+}
+
+.summary-regen-btn:disabled svg {
+  animation: spin 1s linear infinite;
+}
+
+.summary-page-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summary-preview > p,
+.summary-preview-body {
   font-size: 1rem;
-  line-height: 1.82;
+  line-height: 1.75;
   color: var(--ink-2);
   max-width: 860px;
+}
+
+.summary-preview-body .message-markdown {
+  font-size: 0.96rem;
+  line-height: 1.72;
+}
+
+.summary-preview-body .message-markdown > :first-child {
+  margin-top: 0;
+}
+
+.summary-preview-body .message-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 .summary-topics {
@@ -2679,9 +2712,9 @@
 
 .workspace-search .modal-head {
   position: absolute;
-  inset: 12px 14px auto auto;
+  inset: 10px 10px auto auto;
   margin: 0;
-  z-index: 1;
+  z-index: 2;
 }
 
 .workspace-search .modal-head h2 {
@@ -2694,16 +2727,16 @@
 
 .workspace-search .modal-head .icon-btn {
   margin: 0;
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
 }
 
 .workspace-search-input {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 58px 12px 20px;
+  gap: 10px;
+  padding: 14px 62px 12px 20px;
   color: var(--muted);
 }
 
@@ -2717,6 +2750,57 @@
   background: transparent;
   color: var(--fg);
   font-size: 1.0625rem;
+}
+
+.workspace-search-input input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-clear-btn {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  background: var(--soft);
+  color: var(--fg);
+}
+
+.search-reset-text {
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.search-reset-text:hover {
+  background: var(--soft);
+  color: var(--fg);
+}
+
+.search-hit {
+  background: #fde68a;
+  color: #1c1917;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .search-hit {
+  background: rgba(250, 204, 21, 0.3);
+  color: #fef08a;
 }
 
 .workspace-search-input input:focus {

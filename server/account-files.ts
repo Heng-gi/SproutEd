@@ -4,6 +4,7 @@ import path from "node:path";
 import { dataDirectory, transaction } from "./database.ts";
 import {errorCode, validKey} from "./values.ts";
 import {officePreviewPath} from "./office-preview.ts";
+import {gcCasStore} from "./cas-store.ts";
 
 const originals = path.join(dataDirectory, "files");
 const prefix = ".delete-account-";
@@ -39,6 +40,7 @@ export async function finishDocumentFiles(pool: DatabasePool, name: string, user
       }
       await rm(file, {force:true});
     });
+    void gcCasStore(originals).catch(() => {});
   } catch (error) {
     console.error("Cannot finish document file cleanup", errorCode(error) || (error instanceof Error ? error.name : "UnknownError"));
     setTimeout(() => void finishDocumentFiles(pool, name, user), 60_000).unref();
@@ -65,6 +67,7 @@ export async function finishAccountFiles(pool: DatabasePool, id: string) {
       if (!account) await rm(path.join(originals, id), {recursive:true, force:true, maxRetries:3});
       await rm(marker(id), {force:true});
     });
+    void gcCasStore(originals).catch(() => {});
     return true;
   } catch (error) {
     console.error("Cannot finish account file cleanup", errorCode(error) || (error instanceof Error ? error.name : "UnknownError"));

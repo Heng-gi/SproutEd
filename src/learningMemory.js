@@ -56,10 +56,63 @@ export function courseLearningEvidence(state, courseId) {
   })};
 }
 
+export function courseInventory(state, courseId) {
+  const docs = (state.documents || []).filter(doc => active(doc) && doc.course === courseId);
+  const byType = {};
+  for (const doc of docs) {
+    const key = String(doc.type || "FILE").toUpperCase();
+    byType[key] = (byType[key] || 0) + 1;
+  }
+  const knowledgeCount = (state.knowledge || []).filter(k => k.course === courseId && knowledgeIsAvailable(state, k)).length;
+  const exerciseCount = (state.exercises || []).filter(q => q.course === courseId && !q.removedAt).length;
+  return {
+    totalDocuments: docs.length,
+    byType,
+    documents: docs.slice(0, 50).map(doc => ({
+      name: doc.name,
+      type: doc.type,
+      ...(doc.folder && doc.folder !== "Uncategorized" && {folder: doc.folder}),
+      ...(doc.pages && {pages: doc.pages}),
+    })),
+    knowledgeCount,
+    exerciseCount,
+  };
+}
+
+export function workspaceInventory(state) {
+  const courses = (state.courses || []).filter(active);
+  const totalByType = {};
+  const list = courses.slice(0, 30).map(course => {
+    const inv = courseInventory(state, course.id);
+    for (const [type, count] of Object.entries(inv.byType)) {
+      totalByType[type] = (totalByType[type] || 0) + count;
+    }
+    return {
+      course: course.name,
+      totalDocuments: inv.totalDocuments,
+      byType: inv.byType,
+      documents: inv.documents.slice(0, 15).map(d => d.name),
+      knowledgeCount: inv.knowledgeCount,
+      exerciseCount: inv.exerciseCount,
+    };
+  });
+  return {
+    totalCourses: courses.length,
+    totalDocuments: Object.values(totalByType).reduce((a, b) => a + b, 0),
+    byType: totalByType,
+    courses: list,
+  };
+}
+
 export function tutorMemory(state, course, query, {documents} = {}) {
   const profile = Object.fromEntries(Object.entries(learnerProfile(state.settings)).filter(([,value]) => value.trim()));
   const personal = Object.keys(profile).length ? {profile} : {};
-  if (!active(course) || course.memoryEnabled === false) return Object.keys(personal).length ? personal : undefined;
+  if (!active(course)) {
+    return {...personal, workspaceInventory: workspaceInventory(state)};
+  }
+  if (course.memoryEnabled === false) {
+    return {...personal, course: course.name, ...(!Array.isArray(documents) && {inventory: courseInventory(state, course.id)})};
+  }
   const evidence = courseLearningEvidence(state, course.id);
   const scoped = Array.isArray(documents);
   const linkedIds = scoped && new Set(state.knowledge.filter(k => k.course === course.id &&
@@ -71,7 +124,7 @@ export function tutorMemory(state, course, query, {documents} = {}) {
   const conclusions = evidence.conversations.filter(chat => chat.learningConclusion && (!scoped || documents.includes(chat.doc)))
     .slice(0, 6).map(chat => ({title:chat.title, text:chat.learningConclusion.slice(0, 900)}));
   return {...personal, course:course.name, ...(!scoped && {summary:state.summaries?.[course.id]?.[0]?.text?.slice(0, 2800),
-    notes:course.learningNotes?.slice(0, 1800)}), conclusions,
+    notes:course.learningNotes?.slice(0, 1800), inventory: courseInventory(state, course.id)}), conclusions,
     documents:evidence.documents.filter(doc => !scoped || documents.includes(doc.id)).slice(0, 12)
       .map(doc => ({name:doc.name, status:doc.studyStatus || "opened"})),
     knowledge:topics.map(({id, name, status, attempts, misses, difficult, note, manualStatus, evidence}) =>
@@ -132,8 +185,9 @@ export function branchContext(ancestors) {
   };
 }
 
-export function courseDocumentIds(conversation, turns, documents) {
-  const ids = new Set([conversation.doc, ...turns.flatMap(turn =>
+export function courseDocumentIds(conversation, turns, documents, ancestors = []) {
+  const ancestorDocs = ancestors.map(a => a?.doc).filter(Boolean);
+  const ids = new Set([conversation.doc, ...ancestorDocs, ...turns.flatMap(turn =>
     (turn.documents || []).filter(ref => !ref.text).map(ref => ref.id))]);
   return documents.filter(doc => active(doc) && doc.course === conversation.course && ids.has(doc.id)).map(doc => doc.id);
 }

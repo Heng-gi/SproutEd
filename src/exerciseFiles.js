@@ -6,7 +6,7 @@ import workerAsset from "tesseract.js/dist/worker.min.js?url&no-inline";
 import coreAsset from "tesseract.js-core/tesseract-core-lstm.wasm.js?url&no-inline";
 import chineseModel from "@tesseract.js-data/chi_sim/4.0.0_best_int/chi_sim.traineddata.gz?url&no-inline";
 import englishModel from "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url&no-inline";
-import {documentType, isImageDocument} from "./studyContext";
+import {documentType, isImageDocument, isSpreadsheetDocument, isTextDocument} from "./studyContext";
 
 class ExerciseFileError extends Error {}
 
@@ -127,6 +127,60 @@ async function readOffice(file, type, recognize, signal, progress) {
   return pages;
 }
 
+const sheetNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+async function readXlsx(file, signal) {
+  const archive = await JSZip.loadAsync(await file.arrayBuffer());
+  signal.throwIfAborted();
+  const sharedStrings = [];
+  const sharedEntry = archive.file("xl/sharedStrings.xml");
+  if (sharedEntry) {
+    const xml = new DOMParser().parseFromString(await sharedEntry.async("string"), "application/xml");
+    for (const si of Array.from(xml.getElementsByTagNameNS(sheetNS, "si"))) {
+      sharedStrings.push(Array.from(si.getElementsByTagNameNS(sheetNS, "t"), t => t.textContent).join(""));
+    }
+  }
+  const sheets = archive.file(/^xl\/worksheets\/sheet\d+\.xml$/)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  const pages = [];
+  for (const entry of sheets) {
+    signal.throwIfAborted();
+    const xml = new DOMParser().parseFromString(await entry.async("string"), "application/xml");
+    const lines = [];
+    for (const row of Array.from(xml.getElementsByTagNameNS(sheetNS, "row"))) {
+      const cells = Array.from(row.getElementsByTagNameNS(sheetNS, "c")).map(cell => {
+        const t = cell.getAttribute("t");
+        if (t === "inlineStr") {
+          return Array.from(cell.getElementsByTagNameNS(sheetNS, "t"), node => node.textContent).join("");
+        }
+        const v = cell.getElementsByTagNameNS(sheetNS, "v")[0]?.textContent || "";
+        return t === "s" ? (sharedStrings[Number(v)] ?? v) : v;
+      }).filter(Boolean);
+      if (cells.length) lines.push(cells.join("\t"));
+    }
+    pages.push(lines.join("\n"));
+  }
+  return pages;
+}
+
+export async function createImagePreviewUrl(blob, maxEdge = 1024) {
+  try {
+    const bmp = await createImageBitmap(blob);
+    const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bmp.width * scale));
+    canvas.height = Math.max(1, Math.round(bmp.height * scale));
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close?.();
+    let url = canvas.toDataURL("image/jpeg", 0.84);
+    if (url.length > 260000) url = canvas.toDataURL("image/jpeg", 0.65);
+    canvas.width = canvas.height = 0;
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 async function readDocumentPages(file, signal, progress) {
   const type = file.name.split(".").pop().toLowerCase();
   let worker;
@@ -175,9 +229,10 @@ async function readDocumentPages(file, signal, progress) {
 
   try {
     let pages;
-    if (["txt", "md", "markdown"].includes(type)) pages = [await file.text()];
+    if (isTextDocument(type)) pages = [await file.text()];
     else if (type === "pdf") pages = await readPdf(file, recognize, signal, progress);
     else if (type === "pptx" || type === "docx") pages = await readOffice(file, type, recognize, signal, progress);
+    else if (isSpreadsheetDocument(type)) pages = await readXlsx(file, signal);
     else if (isImageDocument(type)) pages = [await recognize(file)];
     else throw new ExerciseFileError("Choose a supported document file.");
     signal.throwIfAborted();

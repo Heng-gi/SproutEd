@@ -10,6 +10,7 @@ import { prepareSeed, project, emptyProjection } from "./records.ts";
 import { ApiError, errorCode, requireValue } from "./values.ts";
 import { transaction, dataDirectory, writeChanges, removeWorkspace } from "./database.ts";
 import { markAccountFiles, finishAccountFiles } from "./account-files.ts";
+import { syncConversationTreeMemory } from "./treemem-store.ts";
 import { normalizeUsername, isUsername } from "./usernames.ts";
 
 const hash = promisify(scrypt) as (password: string, salt: string, length: number) => Promise<Buffer>;
@@ -104,6 +105,7 @@ export async function account(pool: DatabasePool, mode: "login" | "register", bo
       throw usernameWriteError(err);
     }
     await writeChanges(conn, id, emptyProjection(), project(s, id, now));
+    await syncConversationTreeMemory(conn, id, s);
     return { id, username, session_version: 0 };
   });
 }
