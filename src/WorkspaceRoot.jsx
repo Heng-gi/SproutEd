@@ -189,7 +189,7 @@ export function WorkspaceRoot() {
             {status.saving ? label("正在保存…", "Saving…") : t(status.message)}
             {status.message && (
               <>
-                <button onClick={() => client.retry()}>{label("重试", "Retry")}</button>
+                <button onClick={() => client.retry()}>{label("重试保存", "Retry save")}</button>
                 <button onClick={() => client.exportPending()}>{label("导出当前更改", "Export changes")}</button>
               </>
             )}

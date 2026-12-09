@@ -52,8 +52,8 @@ export async function fileRequest(pool: DatabasePool, req: IncomingMessage, res:
   const dir = path.join(dataDirectory, "files", user),
     file = path.join(dir, id);
   const findDocument = async (conn = pool) => {
-    const [[doc]] = await conn.execute<{file_type: string; unavailable: boolean | number}>(
-      "SELECT d.file_type, (d.deleted_at IS NOT NULL OR c.deleted_at IS NOT NULL) AS unavailable FROM documents d JOIN folders f ON d.folder_id=f.folder_id JOIN courses c ON f.course_id=c.course_id WHERE d.document_id=? AND c.owner_id=?",
+    const [[doc]] = await conn.execute<{file_type: string; generated_text:boolean; unavailable: boolean | number}>(
+      "SELECT d.file_type, (d.ui_meta->>'generatedText' = 'true') AS generated_text, (d.deleted_at IS NOT NULL OR c.deleted_at IS NOT NULL) AS unavailable FROM documents d JOIN folders f ON d.folder_id=f.folder_id JOIN courses c ON f.course_id=c.course_id WHERE d.document_id=? AND c.owner_id=?",
       [user + ":" + id, user],
     );
     return doc;
@@ -74,6 +74,12 @@ export async function fileRequest(pool: DatabasePool, req: IncomingMessage, res:
     const doc = await findDocument();
     if (doc?.unavailable || (!doc && !(preview && usesOfficePreview(draftType) && await stat(file).then(() => true, () => false))))
       throw new ApiError(404, "The original document file is missing.");
+    if (!preview && doc?.generated_text && doc.file_type === "TXT") {
+      const [chunks]=await pool.execute<{content:string}>("SELECT content FROM document_chunks WHERE document_id=? ORDER BY chunk_index",[user+":"+id]);
+      res.writeHead(200,{"Content-Type":"text/plain; charset=utf-8","Content-Disposition":"attachment","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"});
+      res.end(chunks.map(chunk=>chunk.content).join(""));
+      return;
+    }
     const previewResult = preview ? await previewForDocument(pool, user, id, doc?.file_type || draftType,
       {retry:req.method === "POST"}, doc ? undefined : identity) : {file};
     if (previewResult.status === "queued" || previewResult.status === "converting") return respond<PreviewResponse>(res, 202, {status:previewResult.status});

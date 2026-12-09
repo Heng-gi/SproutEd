@@ -62,7 +62,7 @@ test("preview uses real sample files, bounds source text and separates modes",as
     },signal);
     assert.deepEqual(result.units,["first","second","third"]);
   }
-  await assert.rejects(generatePlan(params,async()=>"  ",signal),/incomplete plan/);
+  await assert.rejects(generatePlan(params,async()=>"  ",signal),/Could not finish/);
 });
 test("an interrupted upload removes staged files and keeps a retry possible",async()=>{
   const done=[],controller=new AbortController();
@@ -94,7 +94,7 @@ test("discussions keep previous constraints and the latest plan, including clari
   const clarify=await generatePlan(args,async()=>JSON.stringify({reply:"因为…",units:null}));
   assert.equal(clarify.units,null);
   for(const units of [[],["a"],Array(7).fill("a"),["a","b",null]]) {
-    await assert.rejects(generatePlan(args,async()=>JSON.stringify({reply:"ok",units})),/incomplete/);
+    await assert.rejects(generatePlan(args,async()=>JSON.stringify({reply:"ok",units})),/Could not finish/);
   }
 });
 test("confirmed tasks resolve uploads and course questions, reject fabricated references and respect cancellation",async()=>{
@@ -166,4 +166,52 @@ test("long plans use measured batches in order",async()=>{
   },new AbortController().signal,(done,total)=>progress.push([done,total]));
   assert.deepEqual(progress,[[5,12],[10,12],[12,12]]);
   assert.deepEqual(tasks.map(task=>task.reading),args.units);
+});
+
+test("a three-day plan with a fenced reply, and a real day-count mismatch",async()=>{
+  const params={exam:true,days:3,language:"zh",sources:[],weak:[]};
+  const run=units=>generatePlan(params,async()=>"这是计划：\n```json\n"+JSON.stringify({units})+"\n```\n以上。");
+  assert.deepEqual((await run(["a","b","c"])).units,["a","b","c"]);
+  for(const previous of [["a"],["a","b","c","d"]]) {
+    let calls=0;
+    const plan=await generatePlan(params,async messages=>{
+      if(++calls===1) return JSON.stringify({units:previous});
+      assert.deepEqual(JSON.parse(messages.at(-2).content).units,previous);
+      assert.ok(messages.at(-1).content.includes("exactly 3 days"));
+      return JSON.stringify({units:["a","b","c"]});
+    });
+    assert.equal(calls,2);
+    assert.equal(plan.units.length,3);
+  }
+  let attempts=0;
+  await assert.rejects(generatePlan(params,async()=>{attempts++;return "{}";}),/Could not finish/);
+  assert.equal(attempts,3);
+  const controller=new AbortController();
+  let calls=0;
+  await assert.rejects(generatePlan(params,async()=>{calls++;controller.abort();return "{}";},controller.signal),{name:"AbortError"});
+  assert.equal(calls,1);
+});
+
+test("daily notes require an actual quote and public exercises require an answer on the cited page",async()=>{
+  const {prepareDay}=await import("../src/sprintMaterials.js");
+  const input={task:{materials:[0],exercises:[],topic:"SQL"},bank:[],sources:[{name:"slides",text:"COUNT counts rows."}],
+    web:[{url:"https://example.edu/test",title:"Practice",text:"Count the records. There are five records."}],language:"en"};
+  const sections=[{heading:"COUNT",body:"Use COUNT.",quote:"counts rows",source:1}];
+  const items=[{prompt:"Count the records.",answer:"There are five records.",quote:"Count the records.",original:true,source:2},
+    {prompt:"Unsupported",answer:"Six records",quote:"Count the records.",original:true,source:2}];
+  const result=await prepareDay({...input,ask:async()=>JSON.stringify({sections,items})});
+  assert.equal(result.items.length,1);
+  assert.equal(result.items[0].url,input.web[0].url);
+  assert.equal(result.sections[0].source,0);
+  await assert.rejects(prepareDay({...input,ask:async()=>JSON.stringify({sections:[{...sections[0],quote:"invented evidence"}]})}),/matching course passage/);
+});
+
+test("fill only missing practice and reject empty model answers",async()=>{
+  const {supplementPractice,searchDay}=await import("../src/sprintMaterials.js");
+  const opts={topic:"SQL",notes:"COUNT counts records.",existing:[{prompt:"one"}],language:"en"};
+  const rows=await supplementPractice({...opts,ask:async()=>JSON.stringify({items:["one","two","three","four"].map(prompt=>({prompt,answer:"worked answer"}))})});
+  assert.deepEqual(rows.map(q=>q.prompt),["two","three","four"]);
+  assert.ok(rows.every(q=>q.generated));
+  await assert.rejects(supplementPractice({...opts,ask:async()=>'{"items":[]}'}),/complete exercise set/);
+  assert.deepEqual(await searchDay({task:{searchTerms:"COUNT SQL"},search:async()=>{throw Error("offline");}}),[]);
 });

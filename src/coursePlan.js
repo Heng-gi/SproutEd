@@ -15,7 +15,7 @@ export function exampleMaterials(t) {
 export function planContext(db,course,exam) {
   if (!course) return {sources:[],weak:[]};
   const sources=db.documents.filter(d=>d.course===course.id && !d.archived && !d.trash)
-    .map(d=>({id:d.id,name:d.name,text:documentContext(d)}));
+    .map(d=>({id:d.id,name:d.name,group:d.materialCategory==="Practice materials" || ["习题资料","Exercise materials"].includes(d.folder) ? 2 : 1,text:documentContext(d)}));
   const weak=exam && course.memoryEnabled!==false ? courseLearningEvidence(db,course.id).mastery
     .filter(k=>k.misses || k.status==="review").sort((a,b)=>b.misses-a.misses)
     .slice(0,10).map(k=>({name:k.name,misses:k.misses,question:k.evidence[0]?.question?.slice(0,300)})) : [];
@@ -77,11 +77,15 @@ function context({name,goal,exam,sources,weak}) {
 
 const badPlan="The model returned an incomplete plan. Please retry.";
 function parse(raw) {
+  const text = typeof raw === "string" ? raw.trim() : "";
+  const fenced = [...text.matchAll(/^`{3}(?:json)?[ \t]*\r?\n([\s\S]*?)^`{3}[ \t]*$/gim)];
   try {
-    const result=JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,""));
-    if (result && typeof result==="object")return result;
+    const first=text.indexOf("{"),last=text.lastIndexOf("}");
+    const wrapper=first>=0 && last>first && !text.startsWith("[") && !text.includes("```") && !text.slice(0,first).includes("[");
+    const result = JSON.parse(fenced.length === 1 ? fenced[0][1] : wrapper ? text.slice(first,last+1) : text);
+    if (result && typeof result === "object" && !Array.isArray(result)) return result;
   } catch {}
-  throw new Error(badPlan);
+  throw new Error("The model returned an incomplete plan: unreadable JSON.");
 }
 const validText=(v,max)=>typeof v==="string" && !!v.trim() && v.length<=max;
 
@@ -104,12 +108,31 @@ export async function generatePlan(args,ask,signal) {
     "For a new or revised plan give the full list. No numbering, day labels or chapter labels inside units. Keep each item to one short sentence, under 100 characters. "+
     (exam ? "Plan each day separately, exactly "+days+" items. Prioritize missed topics and practice. Respect the daily time budget."
       : "Follow the syllabus. For each chapter give one item with its main points and practice, 1 to 30 items.");
-  const result=parse(await ask(planMessages(args,prompt,{request:request||args.goal,days:exam?days:undefined}),signal));
-  if (!validText(result.reply,2000))throw new Error(badPlan);
-  if (result.units===null)return {reply:result.reply,units:null};
-  if(!Array.isArray(result.units) || !result.units.length || result.units.length>30 ||
-     (exam && result.units.length!==days) || !result.units.every(v=>validText(v,450))) throw new Error(badPlan);
-  return {reply:result.reply,units:result.units.map(v=>v.trim()),...(validText(result.name,100)&&{name:result.name.trim()})};
+  const messages=planMessages(args,prompt,{request:request||args.goal,days:exam?days:undefined});
+  const maxRepairs=2;
+  for(let attempt=0;attempt<=maxRepairs;attempt++) {
+    signal?.throwIfAborted();
+    const raw=await ask(messages,signal);
+    signal?.throwIfAborted();
+    let result;
+    try {result=parse(raw);} catch { /* Ask for a complete JSON response below. */ }
+    const units=result?.units;
+    if (!attempt && units===null && validText(result.reply,2000)) return {reply:result.reply,units:null};
+    let feedback;
+    if (exam && Array.isArray(units) && units.length!==days) {
+      feedback="You supplied "+units.length+" days. Return exactly "+days+" days. Keep usable tasks, fill missing days or combine excess days.";
+    } else if (!Array.isArray(units) || !units.length || units.length>30 || !units.every(v=>validText(v,450))) {
+      feedback="Return valid JSON with a nonempty units array of short task strings, following the requested duration and format.";
+    } else {
+      const reply=validText(result.reply,2000) ? result.reply : args.language==="zh" ? "计划已整理好。" : "Your plan is ready.";
+      return {reply,units:units.map(v=>v.trim()),...(validText(result.name,100)&&{name:result.name.trim()})};
+    }
+    if(attempt<maxRepairs) messages.push(
+      {role:"assistant",content:typeof raw==="string" ? raw.slice(0,20000) || "(empty response)" : "(empty response)"},
+      {role:"user",content:feedback+" Preserve the learner's constraints. Return the full corrected plan. Keep validation details out of the learner-facing reply."}
+    );
+  }
+  throw new Error("Could not finish the study plan. Please try again.");
 }
 
 function references(indices,list,required=false) {
@@ -137,7 +160,7 @@ async function scheduleBatch(args,questions,ask,signal,batch,start) {
   const prompt='Generate tasks ONLY for the requested items of the confirmed currentPlan. Turn requestedItems into exactly '+batch.length+' actionable tasks in the same order, one per '+
     (args.exam?"day":"chapter")+'. Return {"tasks":[{"reading":"what to read or do","materials":[1],"exercises":[],"question":"a specific self-test","answer":"worked solution"}]}. '+
     "Only use 1-based indices from the provided materials and questionBank. Assign one or more relevant materials per task if available, otherwise []. "+
-    "Assign matching exercises by index or []. Always give a concrete self-test and correct answer from the relevant material. "+
+    "Give each task a searchTerms string with 2-5 public subject keywords for finding published exercises. Never include personal information, filenames, user text or course identifiers. Assign matching exercises by index or []. Always give a concrete self-test and correct answer from the relevant material. "+
     "The confirmed plan overrides any earlier conflicting goal or duration. Respect agreed constraints. Keep reading, question and answer concise, under 300 characters each.";
   const data={confirmed:true,days:args.exam?args.units.length:undefined,requestedItems:batch,firstItem:start+1,questionBank:bank.map((q,i)=>({index:i+1,prompt:q.prompt.slice(0,240)}))};
   const {tasks}=parse(await ask(planMessages(args,prompt,data),signal));
@@ -145,7 +168,7 @@ async function scheduleBatch(args,questions,ask,signal,batch,start) {
   const indices=args.sources.slice(0,24).map((_,i)=>i);
   return tasks.map((row,i)=>{
     if(!validText(row?.reading,800)||!validText(row.question,1000)||!validText(row.answer,1600))throw new Error(badPlan);
-    return {topic:batch[i],reading:row.reading,materials:references(row.materials,indices,indices.length>0),
+    return {topic:batch[i],reading:row.reading,...(validText(row.searchTerms,120) && {searchTerms:row.searchTerms.trim()}),materials:references(row.materials,indices,indices.length>0),
       exercises:references(row.exercises,bank).map(q=>q.id),question:row.question,answer:row.answer,done:false};
   });
 }
@@ -174,7 +197,7 @@ export async function readPlanFiles(files,read,signal,progress) {
     if (!["PPT","DOC"].includes(documentType(file.name))) {
       try {text=await read(file,signal);} catch {signal.throwIfAborted();}
     }
-    sources.push({name:file.name,group,text:excerpt(text||"",5000)});
+    sources.push({name:file.name,group,text:excerpt(text||"",5000),fullText:text});
     progress?.(sources.length,files.length);
   }
   return sources;

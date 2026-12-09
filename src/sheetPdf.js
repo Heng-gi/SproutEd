@@ -3,7 +3,7 @@ import {toBlob} from "pdfkit/output";
 import {marksOf} from "./sheetMarks.js";
 import {sheetPages} from "./sheetLayout.js";
 
-const margin = 10 * 72 / 25.4;
+const margin = 6 * 72 / 25.4;
 const ink = "#171717", green = "#174b36";
 const scriptChars = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾";
 
@@ -11,8 +11,7 @@ const scriptChars = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎⁰¹²³⁴�
 export async function createSheetPdf({title, count, rows, columns, size, highlight}, fonts) {
   const doc = new PDFDocument({size:"A4", layout:"landscape", margin:0, font:null, info:{Title:title}});
   const {width,height} = doc.page;
-  const body = {Small:10, Medium:11.5, Large:13}[size];
-  const gap = 2.1 * body;
+  const gap = 9;
   const colWidth = (width - 2 * margin - (columns - 1) * gap) / columns;
   const faces = fonts.map((bytes,i)=>{
     const name = "face"+i;
@@ -38,7 +37,7 @@ export async function createSheetPdf({title, count, rows, columns, size, highlig
     const output = [];
     let line, offset = 0, range = 0;
     function start() {
-      line = {kind, size, runs:[], width:0, height:size * 1.52};
+      line = {kind, size, runs:[], width:0, height:size * 1.32};
       output.push(line);
     }
     start();
@@ -88,47 +87,66 @@ export async function createSheetPdf({title, count, rows, columns, size, highlig
     }
   }
 
-  const label = lines(count,body*.9,width/3)[0];
-  const heading = lines(title,body*1.42,width-2*margin-label.width-14);
-  const headingHeight = Math.ceil(heading.length*heading[0].height+15);
-  const available = Math.floor(height-2*margin);
-  const parts = [];
-  rows.forEach((row,i)=>{
-    const marks = highlight ? marksOf(row) : {};
-    const number = lines(String(i+1).padStart(2,"0"),body*.94,colWidth)[0];
-    const indent = number.width + body*.5;
-    const head = lines(row.title,body*1.1,colWidth-indent,marks.title,"title");
-    head[0].number = number;
-    for (const line of head) line.indent = indent;
-    head.at(-1).height += body*.3;
-    const content = [...head,...lines(row.text,body,colWidth,marks.text)];
-    if (row.example) {
-      content.at(-1).height += body*.5;
-      content.push(...lines(row.example,body*.93,colWidth-1.2*body,marks.example,"code"));
-    }
-    // Only split an entry that cannot fit a whole column, and only between lines.
-    let part = {height:body,lines:[]};
-    for (const line of content) {
-      if (part.height+line.height>available-headingHeight && part.lines.length) {
-        parts.push(part);
-        part = {height:body,lines:[]};
+  function layout(body) {
+    const label = lines(count,body*.9,width/3)[0];
+    const heading = lines(title,body*1.42,width-2*margin-label.width-14);
+    const headingHeight = Math.ceil(heading.length*heading[0].height+8);
+    const available = Math.floor(height-2*margin);
+    const parts = [];
+    rows.forEach((row,i)=>{
+      const marks = highlight ? marksOf(row) : {};
+      const number = lines(String(i+1).padStart(2,"0"),body*.94,colWidth)[0];
+      const indent = number.width + body*.5;
+      const head = lines(row.title,body*1.1,colWidth-indent,marks.title,"title");
+      head[0].number = number;
+      for (const line of head) line.indent = indent;
+      head.at(-1).height += body*.3;
+      const content = [...head,...lines(row.text,body,colWidth,marks.text)];
+      if (row.example) {
+        content.at(-1).height += body*.5;
+        content.push(...lines(row.example,body*.93,colWidth-1.2*body,marks.example,"code"));
       }
-      part.lines.push(line);
-      part.height+=line.height;
-    }
-    parts.push(part);
-  });
+      // Only split an entry that cannot fit a whole column, and only between lines.
+      let part = {height:body*.55,lines:[]};
+      for (const line of content) {
+        if (part.height+line.height>available-headingHeight && part.lines.length) {
+          parts.push(part);
+          part = {height:body*.55,lines:[]};
+        }
+        part.lines.push(line);
+        part.height+=line.height;
+      }
+      parts.push(part);
+    });
 
-  const pages = sheetPages(parts.map(p=>Math.ceil(p.height)),columns,available,headingHeight);
-  pages.forEach((groups,page)=>{
-    if (page) doc.addPage();
-    let top = margin;
-    if (!page) {
-      draw(label,width-margin-label.width,top+body*.35,"#555555");
-      for (const line of heading) { draw(line,margin,top,ink,true); top+=line.height; }
-      doc.rect(margin,top+2,width-2*margin,1.3).fill(ink);
-      top = margin+headingHeight;
+    // Hundredths of a point keep the column balancer integral even for very dense sheets.
+    const pages = sheetPages(parts.map(p=>Math.ceil(p.height*100)),columns,available*100,headingHeight*100);
+    return {pages,parts,heading,headingHeight,label,body};
+  }
+
+  let upper = {Small:7.5, Medium:9, Large:11}[size] || 7.5;
+  let fit = layout(upper);
+  if (fit.pages.length>1) {
+    let lower=upper;
+    do {
+      upper=lower;
+      lower/=2;
+      fit=layout(lower);
+    } while (fit.pages.length>1);
+    for(let i=0;i<8;i++) {
+      const middle=(lower+upper)/2;
+      const candidate=layout(middle);
+      if(candidate.pages.length<=1) {lower=middle;fit=candidate;}
+      else upper=middle;
     }
+  }
+  const {pages,parts,heading,headingHeight,label,body}=fit;
+  pages.forEach(groups=>{
+    let top = margin;
+    draw(label,width-margin-label.width,top+body*.35,"#555555");
+    for (const line of heading) { draw(line,margin,top,ink,true); top+=line.height; }
+    doc.rect(margin,top+2,width-2*margin,1.3).fill(ink);
+    top = margin+headingHeight;
     const bottom = top+Math.max(...groups.map(group=>group.reduce((sum,j)=>sum+parts[j].height,0)));
     groups.forEach((indices,col)=>{
       const x = margin + col*(colWidth+gap);
@@ -142,7 +160,7 @@ export async function createSheetPdf({title, count, rows, columns, size, highlig
           draw(line,x+(code ? body*.6 : line.indent || 0),y,code ? green : ink,line.kind==="title");
           y+=line.height;
         }
-        y+=body;
+        y+=body*.55;
       }
     });
   });

@@ -64,8 +64,9 @@ export function createAI(pool: DatabasePool, {fetcher, savedKey}: AIOptions = {}
         role, content, ...(Array.isArray(images) && images.length && {images}),
       }));
       if (body.retrieval) {
-        const {courseId, query, embedding, rerank, policy, documents} = body.retrieval as JsonObject;
-        requireValue(validKey(courseId) && typeof query === "string" && query.trim() && query.length <= 4000,
+        const {courseId, scope, query, embedding, rerank, policy, documents} = body.retrieval as JsonObject;
+        const workspace = scope === "workspace" && courseId === undefined;
+        requireValue((workspace || validKey(courseId)) && typeof query === "string" && query.trim() && query.length <= 4000,
           "Check the course and question for retrieval.");
         requireValue(documents === undefined || Array.isArray(documents) && documents.length <= 100 && documents.every(validKey),
           "Check the document retrieval scope.");
@@ -84,11 +85,11 @@ export function createAI(pool: DatabasePool, {fetcher, savedKey}: AIOptions = {}
             "Enter the reranking model API key or remove the default reranking model.");
         }
         const settings = validateRetrieval({models:[]}, {...defaultRetrieval, ...retrievalPolicy, mode, enabled:false});
-        const job = user + ":" + courseId;
+        const job = JSON.stringify([user,workspace ? null : courseId]);
         if (activeRetrieval.has(job)) throw new ApiError(409, "A retrieval request is already running for this course.");
         activeRetrieval.add(job);
         try {
-          const passages = await retrieveCourse(pool, user, courseId, query.trim(), settings, models, options, documents);
+          const passages = await retrieveCourse(pool, user, workspace ? null : courseId as string, query.trim(), settings, models, options, documents);
           messages = addCourseContext(messages, passages);
         } finally {
           activeRetrieval.delete(job);

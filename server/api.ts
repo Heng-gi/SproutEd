@@ -7,7 +7,7 @@ import { workspace } from "./workspace.ts";
 import { applyWorkspaceChanges } from "../src/workspaceChanges.js";
 import { searchHistory } from "./history.ts";
 import {createAI} from "./ai.ts";
-import {searchQuestions} from "./question-search.ts";
+import {searchQuestions,questionPages} from "./question-search.ts";
 import {createAISettings} from "./ai-settings.ts";
 import {canUsePrivateModels} from "./model-network.ts";
 import { transaction } from "./connection.ts";
@@ -62,12 +62,13 @@ export async function createApi(pool: DatabasePool, {aiOptions}: ApiOptions = {}
       if (!identity || !user) throw new ApiError(401, "Please sign in again.");
       if (route === "/api/questions/search" && method === "POST") {
         if (activeSearches.has(user)) throw new ApiError(429, "A question search is already running.");
-        const {query, language} = await json(req, 4096);
+        const {query, language, readPages} = await json(req, 4096);
         const controller = new AbortController();
         res.once("close", () => controller.abort());
         activeSearches.add(user);
         try {
-          return respond(res, 200, {results:await searchQuestions(query, language, controller.signal)});
+          const results=await searchQuestions(query, language, controller.signal);
+          return respond(res,200,{results:readPages===true ? await questionPages(results,controller.signal) : results});
         } finally {
           activeSearches.delete(user);
         }

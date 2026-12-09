@@ -37,14 +37,14 @@ test("bad output, unrecognized sources and cancellation do not generate a replac
   await assert.rejects(generate("{}"),{name:"AbortError"});
 });
 
-test("long materials include different pages and sampled priority topics within the input budget",()=>{
+test("long materials keep every readable page across the selected courses files",()=>{
   const long={id:"doc",...pageIndex(Array.from({length:90},(_,i)=>(i===41?"WHERE":"SQL")+"A".repeat(1150)))};
-  const {sources,sampled}=sheetSources([long,docs[1]],topics);
-  assert.ok(sampled);
+  const {sources}=sheetSources([long,docs[1]],topics);
+  assert.equal(sources.length,91);
   assert.ok(sources.some(item=>item.page===42));
   assert.ok(sources.some(item=>item.page===90));
   assert.ok(sources.some(item=>item.docId===docs[1].id));
-  assert.ok(sources.reduce((sum,item)=>sum+item.text.length,0)<=36000);
+  assert.ok(sources.reduce((sum,item)=>sum+item.text.length,0)>36000);
   assert.throws(()=>sheetSources([]));
 });
 
@@ -60,18 +60,19 @@ test("local excerpts and manual edits survive regeneration without duplicates or
   assert.deepEqual(next,[manual,edited,rows[1]]);
 });
 
-test("only the original example gets nine topics, with no simulated wrong answers or uploads",()=>{
+test("only the original example gets a full set of sample topics, with no simulated wrong answers or uploads",()=>{
   const state=prepareSeed();
   const course=state.courses[0];
   const sheet=courseSheet(course);
-  assert.equal(sheet.rows.length,9);
-  assert.equal(sheet.rows.filter(row=>row.example).length,5);
+  assert.ok(sheet.rows.length>=36);
+  assert.equal(sheet.columns,4);
+  assert.ok(sheet.rows.filter(row=>row.example).length>=9);
   assert.ok(sheet.rows.every(row=>marksOf(row).text && !row.docId));
   assert.deepEqual(courseSheet({...course,id:"own"}).rows,[]);
   assert.deepEqual(courseSheet({...course,name:"Renamed"}).rows,[]);
   course.cheatSheet={...sheet,rows:[sheet.rows[1],clipping("mine")]};
   assert.equal(courseSheet(course).rows.length,2);
-  assert.equal(sampleTopics(course).length,8);
+  assert.equal(sampleTopics(course).length,sheet.rows.length-1);
   course.cheatSheet.rows=[];
   assert.deepEqual(courseSheet(course).rows,[]);
 });
@@ -128,4 +129,61 @@ test("printed pages keep reading order, allow for the heading and retain oversiz
       for (const column of page) assert.ok(column.reduce((h,j)=>h+heights[j],0)<=710-(i===0?64:0));
     });
   }
+});
+
+test("all selected documents are processed and more than 120 entries can be saved",async()=>{
+  const files=Array.from({length:15},(_,i)=>({id:"doc"+i,text:"value "+i}));
+  const {sources}=sheetSources(files);
+  const processed=[];
+  const generated=await generateSheet({sources,topics:[],language:"en",signal:new AbortController().signal,
+    ask:async messages=>{
+      const {excerpts}=JSON.parse(messages[1].content);
+      processed.push(...excerpts.map(x=>x.text));
+      return JSON.stringify({items:excerpts.flatMap(x=>Array.from({length:10},(_,i)=>({
+        title:"rule "+i,text:x.text+" rule "+i,source:x.source})))});
+    }});
+  assert.deepEqual(processed,files.map(f=>f.text));
+  const state=prepareSeed(),course=state.courses[0];
+  state.documents.push(...files.map(f=>({...state.documents[0],...f})));
+  course.cheatSheet={...courseSheet(course),rows:replaceGenerated([],generated),sources:files.map(f=>f.id)};
+  assert.equal(course.cheatSheet.rows.length,150);
+  assert.doesNotThrow(()=>project(state,"test",Date.now()));
+});
+
+test("parallel batches retain citation order, report completed documents and resume after a rate limit",async()=>{
+  const sources=Array.from({length:52},(_,i)=>({docId:"file"+Math.floor(i/2),page:i%2+1,text:String(i).padEnd(6000," ")}));
+  const resume={}, calls=[], progress=[];
+  let active=0, peak=0, rateLimited=true;
+  const ask=async messages=>{
+    const i=Number(JSON.parse(messages[1].content).excerpts[0].text);
+    calls.push(i);
+    peak=Math.max(peak,++active);
+    try {
+      await new Promise(resolve=>setTimeout(resolve,i===1?1:3));
+      if(i===1 && rateLimited) throw Object.assign(new Error("429"),{status:429});
+      return JSON.stringify({items:[{source:1,title:String(i),text:"topic "+i}]});
+    } finally {active--;}
+  };
+  const args={sources,topics:[],ask,resume,signal:new AbortController().signal,language:"en",onProgress:p=>progress.push(p)};
+  await assert.rejects(generateSheet(args),/429/);
+  assert.equal(peak,4);
+  assert.deepEqual(progress.at(-1),{doneFiles:1,totalFiles:26});
+  rateLimited=false;
+  peak=0;
+  const rows=await generateSheet(args);
+  assert.equal(peak,1);
+  assert.equal(calls.length,53);
+  assert.deepEqual(rows.map(r=>[r.docId,r.page]),sources.map(s=>[s.docId,s.page]));
+  assert.deepEqual(progress.at(-1),{doneFiles:26,totalFiles:26});
+});
+
+test("repeated slides use their first page citation and separate documents retain their own sources",async()=>{
+  const sources=[{docId:"A",page:1,text:"First slide"},{docId:"A",page:4,text:"First slide"},
+    {docId:"A",page:5,text:"A new rule"},{docId:"B",page:1,text:"First slide"}];
+  const rows=await generateSheet({sources,topics:[],language:"zh",signal:new AbortController().signal,ask:async messages=>{
+    const {excerpts}=JSON.parse(messages[1].content);
+    assert.deepEqual(excerpts.map(s=>s.text),["First slide","A new rule","First slide"]);
+    return JSON.stringify({items:excerpts.map(s=>[s.source,"title",s.text])});
+  }});
+  assert.deepEqual(rows.map(r=>[r.docId,r.page]),[["A",1],["A",5],["B",1]]);
 });

@@ -137,22 +137,24 @@ async function vectorsFor(
   return indexStore.scores();
 }
 
-export async function retrieveCourse(pool: DatabasePool, user: string, course: string, query: string, policy: RetrievalPolicy,
+export async function retrieveCourse(pool: DatabasePool, user: string, course: string | null, query: string, policy: RetrievalPolicy,
   models: {embedding?: ModelTarget; rerank?: ModelTarget}, options: ModelCallOptions, documents?: string[]): Promise<Passage[]> {
   const started = performance.now();
-  const courseId = user + ":" + course;
-  const [[owned]] = await pool.execute(
-    "SELECT course_id FROM courses WHERE course_id=? AND owner_id=? AND archived_at IS NULL AND deleted_at IS NULL", [courseId, user]);
-  if (!owned) throw new ApiError(404, "The course is unavailable.");
+  const courseIds = course === null ? [] : [user + ":" + course];
+  if (courseIds.length) {
+    const [[owned]] = await pool.execute(
+      "SELECT course_id FROM courses WHERE course_id=? AND owner_id=? AND archived_at IS NULL AND deleted_at IS NULL", [...courseIds, user]);
+    if (!owned) throw new ApiError(404, "The course is unavailable.");
+  }
   if (documents?.length === 0) return [];
   const scope = documents ? " AND d.document_id IN (" + documents.map(() => "?").join(",") + ")" : "";
   const [chunks] = await pool.execute<Chunk>(
     "SELECT ch.chunk_id,ch.chunk_index,ch.content,ch.page_number,d.title FROM document_chunks ch" +
     " JOIN documents d ON d.document_id=ch.document_id JOIN folders f ON f.folder_id=d.folder_id" +
-    " JOIN courses c ON c.course_id=f.course_id WHERE c.course_id=? AND c.owner_id=? AND d.uploader_id=?" +
+    " JOIN courses c ON c.course_id=f.course_id WHERE " + (courseIds.length ? "c.course_id=? AND " : "") + "c.owner_id=? AND d.uploader_id=?" +
     " AND c.deleted_at IS NULL AND c.archived_at IS NULL AND f.deleted_at IS NULL" +
     " AND d.deleted_at IS NULL AND d.archived_at IS NULL AND d.status='ready'" +
-    scope + " ORDER BY ch.chunk_id LIMIT " + (maxChunks + 1), [courseId, user, user, ...(documents || []).map(id => user + ":" + id)]);
+    scope + " ORDER BY ch.chunk_id LIMIT " + (maxChunks + 1), [...courseIds, user, user, ...(documents || []).map(id => user + ":" + id)]);
   if (chunks.length > maxChunks) throw new ApiError(422, "This course exceeds the retrieval limit of 2,000 passages.");
   if (!chunks.length) return [];
 

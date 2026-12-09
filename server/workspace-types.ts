@@ -19,7 +19,7 @@ export type WorkspaceItem = {
   deletedAt?: number | null;
 };
 export type CourseSheet = {
-  columns: 2 | 3; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
+  columns: 2 | 3 | 4; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
   sources?: string[];
   rows: { id: string; title: string; text: string; example?: string; highlight?: string; manual?: boolean;
     marks?: Partial<Record<"title" | "text" | "example", [number, number][]>>;
@@ -31,8 +31,8 @@ export type StudyTask = {
 };
 export type CourseItem = WorkspaceItem & {
   name: string; cheatSheet?: CourseSheet; memoryEnabled?: boolean; description?: string; icon?: string;
-  studyPlans?: Partial<Record<"normal" | "exam", string>>;
-  studySchedules?: Partial<Record<"normal" | "exam", StudyTask[]>>;
+  studyPlans?: Record<string,string>;
+  studySchedules?: Record<string,StudyTask[]>;
 };
 export type CourseRecord = WorkspaceItem & {course: string};
 export type DocumentItem = CourseRecord & {

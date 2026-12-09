@@ -85,7 +85,7 @@ export function HomeAsk({session,submit,save,modelLink,notice,docs,openSource,ch
           <span className="studio-underline">{t(!building?"this question":exam?"exam review":"a course")}</span></h1>
         <p>{t(!building?"Ask a question now and save the conversation to a course later.":
           exam?"Plan each day around the exam, starting with missed questions and key topics.":
-          "Organize key concepts by chapter and practice as you go.")}</p>
+          "Keep your files, notes and exercises in one course.")}</p>
       </div>}
       {building ? <CourseBuilder builder={builder} {...studio} modelLink={modelLink}/> : <>
       {active && <div ref={log} className="ask-log" role="log" aria-label={t("Quick Ask")}>

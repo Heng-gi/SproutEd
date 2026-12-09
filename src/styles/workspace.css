@@ -1072,8 +1072,10 @@ mark[data-annotation="combined"] {
   border-radius: var(--radius-pill);
   padding: 5px 7px;
   display: flex;
-  flex-wrap: wrap;
-  max-width: min(440px, calc(100vw - 16px));
+  flex-wrap: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
   align-items: center;
   gap: 2px;
   box-shadow: var(--shadow-md);
@@ -1980,7 +1982,7 @@ mark.is-margin-hover {
     width: 100%;
   }
   .selection-menu {
-    left: min(66px, 4vw) !important;
+    border-radius: var(--radius-md);
     max-width: calc(100vw - 16px);
   }
   dialog {
@@ -2181,3 +2183,12 @@ mark.is-margin-hover {
   border: 1px solid var(--line);
   object-fit: contain;
 }
+
+main:has(> .page:not(.home-page)),
+.workspace .chat-scroll, .workspace .reader-scroll {
+  background-color: color-mix(in srgb, var(--accent, var(--brand)) 6%, var(--bg));
+}
+.workspace .panel-head, .workspace .workspace-path {
+  background-color: color-mix(in srgb, var(--accent, var(--brand)) 9%, var(--bg));
+}
+.selection-menu > button { flex-shrink: 0; }

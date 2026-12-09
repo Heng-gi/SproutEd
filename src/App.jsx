@@ -132,7 +132,7 @@ import "@fontsource/geist/latin-600.css";
 import { seed, uid } from "./data";
 import {CheatSheet} from "./CheatSheet.jsx";
 import {HomeAsk, useHomeSession} from "./HomeAsk.jsx";
-import {clipping, courseSheet, maxSheetRows} from "./sheetContent.js";
+import {clipping, courseSheet} from "./sheetContent.js";
 import { importLegacyPractice } from "./legacyPractice.js";
 import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
@@ -174,6 +174,7 @@ import {
 import { useLanguage } from "./language";
 import {api, discardUpload, downloadDocumentPreview, downloadOriginal, foldedHistoryKey, jsonOptions, uploadOriginal} from "./workspaceClient";
 import {categories, linkSchedule, plans, stageFiles} from "./coursePlan";
+import {missingPractice,supplementPractice,searchDay} from "./sprintMaterials";
 import {StudySchedule} from "./StudySchedule";
 import {WorkStatus} from "./WorkStatus";
 import brandLogo from "./assets/logo.svg?inline";
@@ -372,6 +373,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const pendingPreviews = useRef(new Set());
   const [generating, setGenerating] = useState({});
   const documentJobs = useRef(new Set());
+  const practiceRepairs=useRef(new Set());
+  const [repairing,setRepairing]=useState({});
   const knowledgeJobs = useRef(new Set());
   const scanJobs = useRef(new Map());
   const [pendingChat, setPendingChat] = useState(null);
@@ -604,7 +607,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           let record;
           if (source) {
             if (!client) await saveDocumentFile(source.id, source.file);
-            record = {id:source.id, course:courseId, name:source.file.name, originalName:source.file.name,
+            record = {id:source.id, materialCategory:"Practice materials", course:courseId, name:source.file.name, originalName:source.file.name,
               bytes:source.file.size, type:source.type, pages:source.pages?.length || null, page:1, folder:"Uncategorized",
               updatedAt:now, summaryPending:true, ...(source.pages?.some(Boolean) && {...pageIndex(source.pages), fullTextIndexed:true})};
             if (source.preview) setUploadedFiles(previous => ({...previous, [source.id]:source.preview}));
@@ -963,10 +966,26 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       page: pageOverride || doc?.page || 1,
       chat: origin === "doc" ? null : origin,
       messageIndex,
-      left: Math.max(8, Math.min(rect.left / zoom, innerWidth / zoom - 440)),
-      top: Math.max(90, rect.top / zoom - 55),
+      left: rect.left / zoom, top: rect.top / zoom, bottom: rect.bottom / zoom,
     });
   }
+  React.useLayoutEffect(()=>{
+    if(!selection) return;
+    const menu=document.querySelector(".selection-menu");
+    if(!menu) return;
+    function position() {
+      const scale=workspaceZoom(), width=innerWidth/scale, height=innerHeight/scale;
+      const {offsetWidth:w,offsetHeight:h}=menu;
+      menu.style.left=Math.max(8,Math.min(selection.left,width-w-8))+"px";
+      menu.style.top=(selection.top>=h+8 ? selection.top-h-8 : Math.min(selection.bottom+8,height-h-8))+"px";
+    }
+    position();
+    const dismiss=()=>SS(null);
+    window.addEventListener("resize",dismiss);
+    const scroll=e=>{if(!menu.contains(e.target)) dismiss();};
+    document.addEventListener("scroll",scroll,true);
+    return ()=>{window.removeEventListener("resize",dismiss);document.removeEventListener("scroll",scroll,true);};
+  },[selection]);
   function useSelection(action, sel = selection) {
     if (!sel || (busy && action === "quote")) return;
     if (action === "sheet") {
@@ -979,7 +998,6 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       const source = sel.chat ? {chatId:sel.chat, messageIndex:sel.messageIndex} : {docId:sel.doc, page:sel.page};
       if (sheet.rows.some(row=>row.text===text && Object.keys(source).every(key=>row[key]===source[key])))
         return notify("Already in this cheat sheet.");
-      if (sheet.rows.length >= maxSheetRows) return notify("A sheet holds up to 120 entries. Remove some before adding more.");
       const row = clipping(text,source);
       update(state=>{
         const owner = state.courses.find(item=>item.id===c.id);
@@ -1020,22 +1038,22 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     SS(null);
     window.getSelection()?.removeAllRanges();
   }
-  async function requestChatModel(input, signal, courseId, query, documents, treeMemory) {
+  async function requestChatModel(input, signal, courseId, query, documents, treeMemory, workspace=false) {
     if (!chatConnection) throw new Error("The chat model connection is missing.");
     let retrieval;
-    if (client && ((courseId && documents?.length !== 0) || treeMemory)) {
+    if (client && (((workspace || courseId) && documents?.length !== 0) || treeMemory)) {
       // Course text and branch hierarchy are saved through the workspace queue before backend reads.
       await client.flush();
       if (client.failed) throw client.failed;
       signal?.throwIfAborted();
     }
-    if (client && courseId && documents?.length !== 0) {
+    if (client && (workspace || courseId) && documents?.length !== 0) {
       function target(purpose) {
         const model = selectedModel(modelConfig, purpose);
         const connection = modelConfig.connections.find(item => item.id === model?.connectionId);
         if (connection) return {connection, model};
       }
-      retrieval = {courseId, query:query.slice(0, 4000), documents, policy:modelConfig.retrieval,
+      retrieval = {...(workspace ? {scope:"workspace"} : {courseId}), query:query.slice(0, 4000), documents, policy:modelConfig.retrieval,
         embedding:target("embedding"), rerank:target("rerank")};
     }
     return askWorkspaceModel(client?.user, chatConnection, liveModel, client ? undefined : apiKeys[chatConnection.id], input, signal, retrieval, client ? treeMemory : undefined);
@@ -1065,7 +1083,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       });
     } catch { /* The original exchange remains available as evidence. */ }
   }
-  function askModel(turns, signal, courseId, {context, documents, treeMemory} = {}) {
+  function askModel(turns, signal, courseId, {context, documents, treeMemory, workspace} = {}) {
     const seen = new Set();
     let remaining = 18000;
     let historyBudget = 36000;
@@ -1101,7 +1119,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     if (context) input.at(-1).content += "\n\nLearning context (JSON):\n" + JSON.stringify(context);
     const last = turns.at(-1);
     const query = [last.text, ...(last.refs || []).map(ref => ref.text), context?.concept?.name].filter(Boolean).join("\n");
-    return requestChatModel(input, signal, courseId, query, documents, treeMemory);
+    return requestChatModel(input, signal, courseId, query, documents, treeMemory, workspace);
   }
   async function summarizeParent(parent) {
     if (!parent || parent.branchSummary?.count === parent.messages.length) return parent;
@@ -1133,12 +1151,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     try { return parseKnowledge(answer); }
     catch { throw new Error("Could not generate knowledge points. Try again."); }
   }
-  async function generateDocumentKnowledge(record, text = documentContext(record)) {
+  async function generateDocumentKnowledge(record, text = documentContext(record), manual=false) {
     if (!text || !modelReady || knowledgeJobs.current.has(record.id)) return;
     knowledgeJobs.current.add(record.id);
     setGenerating(previous => ({...previous, [record.id]:true}));
     try {
       const ideas = await suggestKnowledge(text, db.knowledge.filter(item => item.course === record.course && knowledgeIsAvailable(db, item)));
+      if(manual && !ideas.length) notify("No knowledge points were found in this text.");
       update(state => {
         const target = state.documents.find(item => item.id === record.id && !item.trash && !item.archived);
         if (!target) return;
@@ -1486,6 +1505,14 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setPageJump(v => v + 1);
     update(s=>setReadingPage(s.documents.find(x=>x.id===doc.id),n));
   }
+  const docCategories=["Syllabus","Course slides","Study notes","Practice materials"];
+  function documentCategory(d) {
+    if(docCategories.includes(d.materialCategory)) return d.materialCategory;
+    if(["Syllabus","教学大纲"].includes(d.folder)) return "Syllabus";
+    if(["Exercise materials","习题资料","习题"].includes(d.folder)) return "Practice materials";
+    if(["Study notes","笔记"].includes(d.folder)) return "Study notes";
+    return "Course slides";
+  }
   function uploadRecord(f,courseId,folder="Uncategorized") {
     return {
       id: uid(),
@@ -1514,9 +1541,83 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       if (client ? !isOfficeDocument(record.type) : !["PPT", "DOC"].includes(record.type)) indexDocument(record, f);
     });
   }
-  async function saveStudyPlan({target,files,mode,name,text,goal,tasks,sources},signal,progress) {
+  const practiceLabel=q=>tr(q.generated?"AI-generated practice":q.original?"Source question":"Adapted question");
+  function practiceRow(q,course,setId,setName) {
+    return {id:q.id,course,setId,setName,title:q.prompt,prompt:q.prompt,kind:"Written response",explanation:q.answer,
+      source:practiceLabel(q)+" · "+q.source,sourceType:"generated",provenance:q.url?{sourceUrl:q.url}:{},createdAt:Date.now(),updatedAt:Date.now()};
+  }
+  function practiceText(rows) {
+    return rows.map((q,i)=>[String(i+1)+". "+q.prompt,...(q.options||[]),q.explanation,q.source,q.provenance?.sourceUrl].filter(Boolean).join("\n")).join("\n\n");
+  }
+  const searchPublicQuestions=async(query,signal)=>(await api("questions/search",{...jsonOptions("POST",{query,language,readPages:true}),signal},client.user)).results;
+  function practiceRetry(course,mode,index) {
+    const task=course.studySchedules[mode][index];
+    const files=task.documents.map(id=>db.documents.find(d=>d.id===id&&!d.trash)).filter(Boolean);
+    const note=files.findLast(d=>d.materialCategory==="Study notes" && d.text && Array.isArray(d.sourceLinks));
+    const legacy=files.find(missingPractice);
+    if(!note || (!legacy && files.some(d=>d.materialCategory==="Practice materials" && / · .*\.txt$/.test(d.name) && d.fullTextIndexed && Array.isArray(d.sourceLinks)))) return null;
+    const key=note.id;
+    async function repair() {
+      if(!modelReady) return M({type:"practice-model-needed"});
+      if(practiceRepairs.current.has(key)) return;
+      practiceRepairs.current.add(key);
+      setRepairing(old=>({...old,[key]:true}));
+      try {
+        const assigned=task.exercises.map(id=>db.exercises.find(q=>q.id===id && !q.removedAt)).filter(Boolean);
+        const web=assigned.length<4 ? await searchDay({task,search:client && searchPublicQuestions,ask:requestChatModel,language}) : [];
+        const added=await supplementPractice({topic:task.topic,notes:note.text,existing:assigned,web,ask:requestChatModel,language});
+        const label=tr("Day {n}",{n:index+1})+" · "+tr("Practice materials");
+        const setId=uid(), rows=added.map(q=>practiceRow({...q,id:uid()},course.id,setId,label));
+        const text=practiceText([...assigned,...rows]);
+        const file=new File([text],label+".txt",{type:"text/plain"});
+        const record={...(legacy || uploadRecord(file,course.id)),text,bytes:file.size,materialCategory:"Practice materials",
+          generatedText:true,sourceLinks:[{doc:note.id,title:note.name},...added.filter(q=>q.url).map(q=>({title:q.source,url:q.url}))],fullTextIndexed:true,autoKnowledgePending:false,summaryPending:false,exerciseScan:{state:"reviewed"}};
+        update(state=>{
+          const target=state.courses.find(c=>c.id===course.id&&!c.trash)?.studySchedules?.[mode]?.[index];
+          if(!target?.documents.includes(note.id)) return;
+          const previous=legacy && state.documents.find(d=>d.id===legacy.id);
+          if(legacy && (!missingPractice(previous) || previous.trash)) return;
+          if(!legacy && target.documents.some(id=>!task.documents.includes(id))) return;
+          if(previous) Object.assign(previous,record);
+          else {state.documents.unshift(record);target.documents.push(record.id);}
+          state.exercises.push(...rows);
+          target.exercises.push(...rows.map(q=>q.id));
+        });
+      } catch(error) {notify(tr(error.message));}
+      finally {practiceRepairs.current.delete(key);setRepairing(old=>({...old,[key]:false}));}
+    }
+    return <button className="btn" disabled={repairing[key]} onClick={repair}>
+      {tr(repairing[key]?"Generating exercises…":"Generate this day’s exercises")}</button>;
+  }
+  async function saveStudyPlan({target,files,daily=[],planKey,mode,name,text,goal,tasks,sources},signal,progress) {
     const id=target || uid();
-    const entries=files.map(({file,group})=>({file,record:uploadRecord(file,id,tr(categories[group]))}));
+    const entries=files.map(({file,group})=>({file,record:{...uploadRecord(file,id,tr(categories[group])),materialCategory:["Syllabus","Course slides","Practice materials"][group]}}));
+    const dailyQuestions=[];
+    const prepared=tasks.map(({searchTerms,...task})=>({...task}));
+    const originalCount=entries.length;
+    const allSources=[...sources];
+    for(const [i,day] of daily.entries()) {
+      const label=tr("Day {n}",{n:i+1});
+      const note=day.sections.map(s=>s.heading+"\n"+s.body+"\n"+s.name+" · "+s.quote).join("\n\n");
+      const basis=day.items.map(q=>({...q,id:uid()}));
+      const setId=uid(), setName=label+" · "+tr("Practice materials");
+      const rows=basis.map(q=>practiceRow(q,id,setId,setName));
+      dailyQuestions.push(...rows);
+      const practice=practiceText([...day.refs,...rows]);
+      prepared[i].exercises=[...new Set([...prepared[i].exercises,...basis.map(q=>q.id)])].slice(0,24);
+      delete prepared[i].question;
+      delete prepared[i].answer;
+      const links=day.sections.map(s=>({title:s.heading+" · "+s.name,doc:sources[s.source].id || entries[s.source].record.id}));
+      for(const [kind,content,sourceLinks] of [["Study notes",note,links],["Practice materials",practice,day.web.filter(page=>basis.some(q=>q.url===page.url))]]) {
+        if(kind==="Practice materials" && (!practice || day.incomplete)) continue;
+        const file=new File([content],label+" · "+tr(kind)+".txt",{type:"text/plain"});
+        const record={...uploadRecord(file,id),materialCategory:kind,sourceLinks,text:content,fullTextIndexed:true,
+          autoKnowledgePending:false,summaryPending:false,exerciseScan:{state:"reviewed"}};
+        entries.push({file,record});
+        prepared[i].materials=[...prepared[i].materials,allSources.length];
+        allSources.push({id:record.id});
+      }
+    }
     const discard=({record})=>client ? discardUpload(record.id,client.user) : deleteDocumentFile(record.id);
     await stageFiles(entries,({file,record})=>client ? uploadOriginal(record.id,file,client.user,signal)
       : saveDocumentFile(record.id,file),discard,signal,progress);
@@ -1531,20 +1632,40 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         {id,name,description:goal.replace(/\s+/g," ").slice(0,160),icon:"BookOpen"};
       if(!target)state.courses.push(course);
       course.updatedAt=Date.now();
-      course.studyPlans={...course.studyPlans,[mode]:text};
-      course.studySchedules={...course.studySchedules,[mode]:linkSchedule(tasks,sources,records)};
+      if(text) {
+        const key=mode==="exam" && course.studyPlans?.exam ? (planKey && planKey!=="new" ? planKey : "exam-"+uid()) : mode;
+        course.studyPlans={...course.studyPlans,[key]:text};
+        course.studySchedules={...course.studySchedules,[key]:linkSchedule(prepared,allSources,records)};
+      }
       state.folderNames||={};
       state.folderNames[id]=[...new Set([...(state.folderNames[id]??state.folders??[]),...records.map(d=>d.folder)])];
       state.documents.unshift(...records);
+      state.exercises.push(...dailyQuestions);
     });
-    indexUploads(records,entries.map(e=>e.file));
+    indexUploads(records.slice(0,originalCount),entries.slice(0,originalCount).map(e=>e.file));
     switchCourse(id);
+    if(daily.some(day=>day.incomplete)) notify("Notes saved. Finish the missing exercises in the daily plan.");
   }
-  async function upload(files) {
+  async function storeCourseOriginals(files,excerpts,courseId,signal) {
+    const entries=files.map((file,i)=>({file,record:{...uploadRecord(file,courseId),...(excerpts[i]?.text && {text:excerpts[i].text}),materialCategory:excerpts[i]?.materialCategory || "Course slides"}}));
+    const discard=({record})=>client ? discardUpload(record.id,client.user) : deleteDocumentFile(record.id);
+    await stageFiles(entries,({record,file})=>client ? uploadOriginal(record.id,file,client.user,signal) :
+      saveDocumentFile(record.id,file),discard,signal);
+    if(signal.aborted || !currentCourses.current.some(c=>c.id===courseId && !c.trash && !c.archived)){
+      await Promise.allSettled(entries.map(discard));
+      throw new Error("This course is no longer available.");
+    }
+    const records=entries.map(e=>e.record);
+    if(client) for(const record of records) if(isOfficeDocument(record.type)) pendingPreviews.current.add(record.id);
+    update(s=>s.documents.unshift(...records));
+    indexUploads(records,files);
+    return records.map(r=>r.id);
+  }
+  async function upload(files,category=modal?.materialCategory || (docCategories.includes(filter) ? filter : "Course slides")) {
     if (!c) return M({type:"new-course"});
     let selected = [...files].filter(f => supportedDocument(f.name));
     if (!selected.length) return notify("Choose a supported document file.");
-    let records = selected.map(f => uploadRecord(f,c.id));
+    let records = selected.map(f => ({...uploadRecord(f,c.id),materialCategory:category}));
     let failures=[];
     if(client) {
       const results=await Promise.allSettled(records.map((r,i)=>uploadOriginal(r.id,selected[i],client.user)));
@@ -1793,7 +1914,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         onOpenHighlight={openHighlight} onMouseUp={e => select(e, "doc")}
         onKeyUp={e => { if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, "doc"); }}
         style={{fontSize:zoom / 100 + "em"}}>
-        <h1>{doc.name}</h1><p>{doc.text}</p>
+        <p>{missingPractice(doc)?tr("Notes are ready. This exercise set is incomplete."):doc.text}</p>
+        {missingPractice(doc) && Object.entries(c?.studySchedules||{}).map(([mode,tasks])=>{
+          const i=tasks.findIndex(task=>task.documents.includes(doc.id));
+          return i>=0 && <React.Fragment key={mode}>{practiceRetry(c,mode,i)}</React.Fragment>;
+        })}
+        {doc.sourceLinks?.map((link,i)=>link.doc ? docs.some(d=>d.id===link.doc) && <button className="link" key={i} onClick={()=>openDoc(link.doc)}>{link.title}</button> :
+          /^https:\/\//i.test(link.url) && <a key={i} className="link" href={link.url} target="_blank" rel="noreferrer">{link.title}</a>)}
       </HighlightedDocument>;
     if (!doc.demo) {
       const paged = isPagedDocument(doc.type) || isImageDocument(doc.type);
@@ -1966,11 +2093,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       if (!modelReady) return requestConnection("home");
       const context = tutorMemory(db, null, homeSession.draft.trim());
       if (records.some(item=>!documentContext(item))) return notify("No readable document text is available.");
-      const copies=records.map(item=>messageAttachment(item,null));
-      homeSession.send((turns,signal)=>askModel(turns,signal,null,{context}),liveModel.id,copies);
+      const copies=records.map(item=>({...messageAttachment(item,null),text:excerpt(documentContext(item),18000)}));
+      homeSession.send((turns,signal)=>askModel(turns,signal,null,{context,workspace:true}),liveModel.id,copies);
     }
     return <HomeAsk session={homeSession} submit={submit} save={()=>M({type:"save-home"})}
-      studio={{db,courses:activeCourses,ask:modelReady?requestChatModel:null,save:saveStudyPlan}}
+      studio={{db,courses:activeCourses,openCourse:switchCourse,storeFiles:storeCourseOriginals,search:client ? searchPublicQuestions : undefined,ask:modelReady?requestChatModel:null,save:saveStudyPlan}}
       attach={()=>M({type:"attach-documents",home:true})} records={records}
       docs={libraryDocuments} openSource={(id,page)=>openDoc(id,page,{resume:false})}
       modelLink={modelReady ? modelSettingsLink(liveModel.label) : blockedComposer!=="home" && modelSettingsLink()}
@@ -1979,15 +2106,21 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     </HomeAsk>;
   }
   function myCourses() {
-    const courses = activeCourses;
+    const courses = activeCourses.filter(course=>{
+      const sprint=Object.keys(course.studyPlans || {}).some(key=>key==="exam" || key.startsWith("exam-"));
+      return filter==="All" || (filter==="With sprint plan" ? sprint : !sprint);
+    });
     return (
       <div className="page home-page">
         <PageHeading title={tr("My courses")}>
-          {courses.length > 0 && <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
+          {activeCourses.length > 0 && <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
             {tr("New course")}
           </B>}
         </PageHeading>
-        {!courses.length && courseGuide()}
+        {!activeCourses.length && courseGuide()}
+        {activeCourses.length>0 && <div className="tabs">{["All","With sprint plan","Without sprint plan"].map(key=>
+          <button key={key} aria-pressed={filter===key} className={filter===key?"active":""} onClick={()=>F(key)}>{tr(key)}</button>)}</div>}
+        {activeCourses.length>0 && !courses.length && <p>{tr("No courses match this filter.")}</p>}
         <div className="course-grid">
           {courses.map((x) => (
             <CourseTicketCard
@@ -2037,7 +2170,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           <IB name="Pencil" label={tr("Edit course description")} onClick={() => M({type:"course-description", id:c.id})} />
         </div>
         {Object.entries(c.studySchedules||{}).map(([mode,tasks])=>
-          <StudySchedule key={c.id+mode} mode={mode} plan={c.studyPlans[mode]} tasks={tasks} docs={docs} questions={questions}
+          <StudySchedule key={c.id+mode} mode={mode} plan={c.studyPlans[mode]} tasks={tasks} docs={docs} questions={questions} retry={index=>mode.startsWith("exam") && practiceRetry(c,mode,index)}
             openDoc={openDoc} practice={list=>{ST("Practice");startPractice(list);go("practice");}}
             toggle={index=>update(s=>{
               const task=s.courses.find(item=>item.id===c.id)?.studySchedules?.[mode]?.[index];
@@ -2141,6 +2274,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         }}
       >
         <PageHeading title={tr("Documents")}>
+          <B onClick={()=>M({type:"write-study-note"})}>{tr("Write a study note")}</B>
           <B primary icon="Plus" onClick={() => M({ type: "upload" })}>
             {tr("Add documents")}
           </B>
@@ -2187,7 +2321,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           </div>
         </div>
         <div className="tabs">
-          {["All", "PDF", "PPT", "Word"].map((f) => (
+          {["All", ...docCategories].map((f) => (
             <button
               aria-pressed={filter === f} className={filter === f ? "active" : ""}
               key={f}
@@ -2203,8 +2337,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               d.name.toLowerCase().includes(query.toLowerCase()) &&
               (folder === "All folders" || d.folder === folder) &&
               (filter === "All" ||
-                (filter === "PPT" ? d.type.startsWith("PPT")
-                  : filter === "Word" ? /^DOCX?$/.test(d.type) : d.type === filter)),
+                documentCategory(d) === filter),
           ),
         )}
         <p className="page-footnote">
@@ -2418,9 +2551,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             <I name="Sparkles" size={13} />{tr("{count} AI suggestions", {count:suggestions})}
           </button> :
         documentContext(record) && <button className="study-topic topic-suggestion" onClick={() => {
-          if (modelReady) void generateDocumentKnowledge(record);
+          if (modelReady) void generateDocumentKnowledge(record,documentContext(record),true);
           else M({type:"knowledge-model-needed"});
-        }}><I name="Sparkles" size={13} />{tr("Suggest with AI")}</button>
+        }}><I name="Sparkles" size={13} />{tr("Extract knowledge points")}</button>
       )}
     </div>;
   }
@@ -2712,7 +2845,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     };
     return (
       <div className={"workspace focus-" + focus + " mobile-" + mobile} data-motion={motion}>
-        <div className="workspace-path">
+        {ancestors.length>0 && <div className="workspace-path">
           <button
             onClick={() => {
               if (docId) { openDoc(docId); return; }
@@ -2735,7 +2868,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           ))}
           <span className="grow" />
 
-        </div>
+        </div>}
         <div className="mobile-switch">
           <button
             aria-pressed={mobile === "document"} className={mobile === "document" ? "active" : ""}
@@ -3076,7 +3209,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       openDoc={openDoc} openMessage={(thread,index)=>{
         openChat(thread.id,thread);
         if (index != null) setJump("message-"+thread.id+"-"+index);
-      }} ask={requestChatModel} modelReady={modelReady} settingsLink={modelSettingsLink()}/>;
+      }} ask={requestChatModel} modelKey={JSON.stringify([chatConnection?.id,chatConnection?.baseUrl,liveModel?.modelName])} modelReady={modelReady} settingsLink={modelSettingsLink()}/>;
   }
   function summaryPage() {
     const pending = docs.filter(doc => doc.summaryPending);
@@ -3379,10 +3512,24 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           </div>
         </form>
       );
+    } else if (type === "write-study-note") {
+      title=tr("Write a study note");
+      body=<form onSubmit={e=>form(e,values=>{
+        const name=values.title.trim(), content=values.content.trim();
+        if(name && content) upload([new File([content],name+".txt",{type:"text/plain"})],"Study notes");
+      })}>
+        <label>{tr("Title")}<input name="title" required maxLength={100}/></label>
+        <label>{tr("Study notes")}<textarea name="content" required rows={12}/></label>
+        <B primary type="submit">{tr("Save")}</B>
+      </form>;
     } else if (type === "upload") {
       title = tr("Add course documents");
       body = (
         <>
+          <label>{tr("Document category")}<select value={modal.materialCategory || (docCategories.includes(filter)?filter:"Course slides")}
+            onChange={e=>M({...modal,materialCategory:e.target.value})}>
+            {docCategories.map(key=><option key={key} value={key}>{tr(key)}</option>)}
+          </select></label>
           <div
             className="dropzone"
             onDragOver={(e) => e.preventDefault()}
@@ -3408,9 +3555,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       const setFiles=modal.home ? homeSession.setFiles : setAttachments;
       body = <AttachmentPicker courses={activeCourses} courseId={c?.id || ""} documents={libraryDocuments}
         attachments={modal.home ? homeSession.files : attachments} indexing={indexing} files={uploadedFiles} close={close}
+        storeOriginals={modal.home ? storeCourseOriginals : undefined}
         addFiles={records => {setFiles(previous => [...previous, ...records].slice(0, 4)); close();}}
         toggle={(record, active) => active
-          ? setFiles(previous=>previous.filter(entry=>entry!==record.id))
+          ? setFiles(previous=>previous.filter(entry=>(entry?.id || entry)!==record.id))
           : addDocumentAttachment(record,setFiles)} />;
     } else if (type === "attachment-preview") {
       title = modal.attachment.name;
@@ -3418,10 +3566,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         {modal.attachment.previewUrl && <img className="attachment-preview-img" src={modal.attachment.previewUrl} alt={modal.attachment.name} />}
         {modal.attachment.text && <p>{modal.attachment.text}</p>}
       </div>;
-    } else if (type === "knowledge-model-needed") {
-      title = tr("Suggest with AI");
+    } else if (type === "knowledge-model-needed" || type === "practice-model-needed") {
+      const practice=type==="practice-model-needed";
+      title = tr(practice?"Generate this day’s exercises":"Extract knowledge points");
       body = <>
-        <p>{tr("Configure a default chat model to generate knowledge suggestions from this document.")}</p>
+        <p>{tr(practice?"Configure a chat model to finish this exercise set.":"Configure a default chat model to generate knowledge suggestions from this document.")}</p>
         {modelSettingsLink()}
       </>;
     } else if (type === "review-knowledge") {
@@ -3536,6 +3685,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             <I name="Pencil" />
             {tr("Rename")}
           </button>
+          {kind === "documents" && <label>{tr("Document category")} <select value={documentCategory(item)}
+            onChange={e=>{const category=e.target.value;update(state=>{state.documents.find(d=>d.id===item.id).materialCategory=category;});}}>
+            {docCategories.map(key=><option key={key} value={key}>{tr(key)}</option>)}
+          </select></label>}
           {kind === "documents" && (
             <button onClick={() => M({ type: "move", id: item.id })}>
               <I name="FolderInput" />

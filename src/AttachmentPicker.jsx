@@ -7,9 +7,9 @@ import {readLearningDocument} from "./exerciseFiles";
 import {documentContext, documentFileTypes, documentType, excerpt, isImageDocument} from "./studyContext";
 import {uid} from "./data";
 
-export function AttachmentPicker({courses, courseId, documents, attachments, indexing, files, toggle, addFiles, close}) {
+export function AttachmentPicker({courses, courseId, documents, attachments, indexing, files, toggle, addFiles, storeOriginals, close}) {
   const {t, display} = useLanguage();
-  const [scope, setScope] = useState(courseId);
+  const [scope, setScope] = useState(courseId || courses[0]?.id || "");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const input = useRef(null);
@@ -45,9 +45,12 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
         result.push({id:uid(), name:file.name, text:excerpt(text, 32000), ...(previewUrl && {previewUrl, isImage:true})});
         setReading({done:result.length,total:selected.length});
       }
-      if (!controller.signal.aborted) addFiles(result);
-    } catch {
-      if (!controller.signal.aborted) setError(t("Could not read this selection. Try a readable document."));
+      if (storeOriginals) {
+        const ids=await storeOriginals(selected,result,scope,controller.signal);
+        if (!controller.signal.aborted) addFiles(ids.map((id,i)=>result[i].isImage ? {...result[i],id,course:scope} : id));
+      } else if (!controller.signal.aborted) addFiles(result);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(t(error.message || "Could not read this selection. Try a readable document."));
     } finally {
       if (!controller.signal.aborted) setReading(false);
     }
@@ -55,7 +58,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
   const library = documents.filter(item => item.course === scope);
   return <>
     <div className="attachment-picker-head">
-      <button className="btn" disabled={!!reading || attachments.length >= 4} onClick={() => input.current.click()}>
+      <button className="btn" disabled={!!reading || attachments.length >= 4 || (storeOriginals && !scope)} onClick={() => input.current.click()}>
         <Upload size={16}/>{t("Attach local files")}
       </button>
       <span>{t("{count} of 4 attached", {count:attachments.length})}</span>
@@ -65,15 +68,15 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
         void readFiles(selected);
       }} />
     </div>
-    <p className="attachment-hint">{reading ? <WorkStatus>{t("Read {done}/{total} files",reading)}</WorkStatus> : error || t("Local files stay with this conversation.")}</p>
+    <p className="attachment-hint">{reading ? <WorkStatus>{t("Read {done}/{total} files",reading)}</WorkStatus> : error || t(storeOriginals ? "Uploads are saved under Uncategorized in the selected course." : "Local files stay with this conversation.")}</p>
     <label className="attachment-course">{t("Course documents")}
-      <select value={scope} onChange={e => setScope(e.target.value)}>
+      <select disabled={!!reading} value={scope} onChange={e => setScope(e.target.value)}>
         {courses.map(course => <option key={course.id} value={course.id}>{display(course, "name")}</option>)}
       </select>
     </label>
     <div className="menu-list attachment-picker">
       {library.map(record => {
-        const active = attachments.includes(record.id);
+        const active = attachments.some(entry=>(entry?.id || entry)===record.id);
         const available = documentContext(record) || indexing[record.id] || files[record.id];
         return <button key={record.id} type="button" aria-pressed={active}
           disabled={!!reading || (!active && (!available || attachments.length >= 4))} onClick={() => toggle(record, active)}>

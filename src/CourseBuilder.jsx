@@ -5,6 +5,7 @@ import {documentFileTypes, supportedDocument} from "./studyContext";
 import {readLearningDocument} from "./exerciseFiles";
 import {WorkStatus} from "./WorkStatus";
 import {MessageMarkdown} from "./MessageMarkdown";
+import {prepareDay,supplementPractice,searchDay} from "./sprintMaterials";
 import {categories, exampleMaterials, generatePlan, generateSchedule, formatPlan, localUnits, localSchedule, sprintDays, planContext, plans, readPlanFiles} from "./coursePlan";
 
 const emptyBuilder=()=>({mode:"normal",days:3,resume:null,normal:"",exam:"",files:[],target:"",preview:null,example:false});
@@ -14,8 +15,8 @@ export function useCourseBuilder() {
   return {state,change:patch=>set(old=>({...old,...patch})),reset:()=>set(emptyBuilder()),tab,setTab};
 }
 
-const details=["Class schedule","Lectures and notes","Assignments and exams"];
-export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
+const details=["Class schedule","Slides and readings","Assignments and exams"];
+export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,openCourse,modelLink}) {
   const {t,language,display}=useLanguage();
   const {state,change}=builder;
   const {mode,files,target,preview,example}=state;
@@ -47,7 +48,13 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
     }
     if(next.length>24)return setError(t("Select up to 24 files at a time."));
     setError("");
-    change({files:next,example:false});
+    if (!target) {change({files:next,example:false});return;}
+    run("Saving…",async signal=>{
+      const fresh=next.filter(e=>e.storedCourse!==target);
+      const ids=await storeFiles(fresh.map(e=>e.file),fresh.map(e=>({materialCategory:["Syllabus","Course slides","Practice materials"][e.group]})),target,signal);
+      const saved=new Map(fresh.map((entry,i)=>[entry,ids[i]]));
+      change({files:next.map(entry=>saved.has(entry)?{...entry,id:saved.get(entry),storedCourse:target}:entry),example:false});
+    });
   }
   function fillExample() {
     const patch={[mode]:t(exam?"My database exam is in 3 days. Focus on SQL, normalization and transactions, then give me a mock exam.":
@@ -75,17 +82,29 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
     resume[mode]===goal && (!exam || resume.days===state.days) &&
     !resume.preview.sources.some(missingSource);
   function build(useAI) {
+    if(!exam) {
+      if(!files.length && target) {openCourse(target);return;}
+      if(!target && !goal.trim()) {setError(t("Enter a course name."));return;}
+      run("Saving…",async signal=>{
+        await save({target,files:files.filter(f=>!target || f.storedCourse!==target),mode,name:course?.name || goal.trim(),goal:"",sources:[],tasks:[]},signal,progress);
+        builder.reset();
+      });
+      return;
+    }
     if(unchanged && useAI===resume.preview.useAI){setError("");change(resume);return;}
     setEditing(false);
     if(target && !course)return setError(t("This course is no longer available."));
     if(!goal.trim() && !files.length && !course)return setError(t("Add materials, choose a course or enter a learning goal."));
     run("Preparing your plan…",async signal=>{
       const context=planContext(db,course,exam);
-      const ordered=[...files].sort((a,b)=>a.group-b.group);
+      const ordered=[...files].sort((a,b)=>Number(!!target && a.storedCourse===target)-Number(!!target && b.storedCourse===target) || a.group-b.group);
       if(ordered.length && useAI)progress(0,ordered.length);
       const added=useAI ? await readPlanFiles(ordered,readLearningDocument,signal,progress) :
         ordered.map(({file,group})=>({name:file.name,group}));
-      const sources=[...added,...context.sources].slice(0,24);
+      for(const [i,s] of added.entries()) if(target && ordered[i].storedCourse===target)s.id=ordered[i].id;
+      const selectedIds=new Set(added.map(s=>s.id).filter(Boolean));
+      const existing=context.sources.filter(s=>!selectedIds.has(s.id));
+      const sources=[...added,...existing].slice(0,24);
       const name=course?display(course,"name"):example?t("Database Systems"):
         (files[0]?.file.name.replace(/\.[^.]+$/,"") || goal.trim().split(/[，。,.!?\n]/)[0]).slice(0,100);
       const args={exam,days:state.days,goal:goal.trim(),name,sources,weak:context.weak,language,example};
@@ -94,7 +113,7 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
       signal.throwIfAborted();
       const user=goal.trim() || t(exam?"Plan my exam review.":"Plan a course around these materials.");
       const preview={...args,name:(!course&&!example&&first.name)||name,units:first.units,history:[{user,...first}],draft:"",useAI,ordered,
-        extra:added.length+context.sources.length-sources.length};
+        extra:added.length+existing.length-sources.length};
       change({preview,resume:null});
     });
   }
@@ -107,9 +126,11 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
     if(preview.sources.some(missingSource))return setError(t("Course materials have changed. Go back and start a new plan."));
     run("Discussing your plan…",async signal=>{
       const days=exam?sprintDays(request,preview.days):preview.days;
-      const sources=preview.useAI ? preview.sources : [
-        ...await readPlanFiles(preview.ordered,readLearningDocument,signal,progress),
-        ...planContext(db,course,exam).sources].slice(0,24);
+      let sources=preview.sources;
+      if(!preview.useAI) {
+        const read=await readPlanFiles(preview.ordered,readLearningDocument,signal,progress);
+        sources=preview.sources.map((s,i)=>i<read.length?{...s,...read[i]}:s);
+      }
       setBusy("Discussing your plan…");
       const turn=await generatePlan({...preview,language,days,sources,request},ask,signal);
       signal.throwIfAborted();
@@ -129,9 +150,23 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
       const questions=target?(db.exercises||[]).filter(q=>q.course===target&&!q.removedAt&&q.prompt):[];
       const tasks=preview.useAI ? await generateSchedule({...preview,language},questions,ask,signal,
         (done,total)=>setBusy(t("Prepared {done}/{total} tasks",{done,total}))) : localSchedule(preview,questions,t);
+      const daily=[];
+
+      if(exam && preview.useAI) {
+        for(const [i,task] of tasks.entries()) {
+          setBusy(t("Preparing notes and exercises for day {n} of {total}",{n:i+1,total:tasks.length}));
+          const web=await searchDay({task,search,ask,signal,language});
+          const day=await prepareDay({task,sources:preview.sources,bank:questions,web,ask,language,signal});
+          try {
+            day.items.push(...await supplementPractice({topic:task.topic,notes:day.sections.map(s=>s.body).join("\n"),
+              existing:[...day.refs,...day.items],web,ask,language,signal}));
+          } catch {signal.throwIfAborted();day.incomplete=true;}
+          daily.push(day);
+        }
+      }
       signal.throwIfAborted();
       setBusy("Saving…");
-      await save({target,files:preview.ordered,mode,name:preview.name.trim(),text:formatPlan(preview.units,exam,t),
+      await save({target,files:preview.ordered.filter(f=>!target || f.storedCourse!==target),daily,mode,planKey:preview.planKey,name:preview.name.trim(),text:formatPlan(preview.units,exam,t),
         goal:exam?t("{n}-day sprint",{n:preview.units.length})+" · "+preview.units.join(" / "):preview.units.join(" / "),tasks,sources:preview.sources},signal,
         (done,total)=>setBusy(t("Saved {done}/{total} files",{done,total})));
       builder.reset();
@@ -174,6 +209,12 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
         </React.Fragment>)}
         {busy && preview.draft.trim() && <div className="quick-message user">{preview.draft}</div>}
       </div>
+      {target && exam && Object.keys(course?.studySchedules||{}).some(k=>k.startsWith("exam")) &&
+        <label>{t("Save sprint as")} <select disabled={!!busy} value={preview.planKey||"new"} onChange={e=>edit({planKey:e.target.value})}>
+          <option value="new">{t("Add another sprint")}</option>
+          {Object.keys(course.studySchedules).filter(k=>k.startsWith("exam")).map(k=><option key={k} value={k}>
+            {t("Replace plan only")} · {course.studySchedules[k][0]?.topic}</option>)}
+        </select></label>}
       {waiting}
       {error && <p role="alert">{error}</p>}
       {ask ? <form className="plan-input" onSubmit={e=>{e.preventDefault();send();}}>
@@ -189,13 +230,13 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
         <small>{t(course?.studyPlans?.[mode]?"Confirming replaces this plan and its progress.":exam?"Each day includes reading and practice.":"Each chapter includes reading and practice.")}</small>
         <button className="btn primary" disabled={!!busy || !preview.name.trim() || !!preview.draft.trim() ||
           preview.units.some(v=>!v.trim()) || (preview.useAI&&!ask)} onClick={confirm}>
-          {t(target?"Confirm and update course":"Confirm and create course")}<ArrowRight size={17}/></button>
+          {t(!preview.useAI?"Save outline only":target?"Confirm and update course":"Confirm and create course")}<ArrowRight size={17}/></button>
       </div>}
     </section>;
   }
 
   return <>
-    {resume && !resume.preview.sources.some(missingSource) && (!unchanged || !!ask!==resume.preview.useAI) && <div className="studio-hint plan-resume"><button type="button" disabled={!!busy}
+    {exam && resume && !resume.preview.sources.some(missingSource) && (!unchanged || !!ask!==resume.preview.useAI) && <div className="studio-hint plan-resume"><button type="button" disabled={!!busy}
       onClick={()=>{setError("");change(state.resume);}}>{t("Resume plan discussion")} · {state.resume.preview.name}<ArrowRight size={16}/></button></div>}
     <div className="studio-composer">
       <div className="studio-materials">
@@ -217,8 +258,8 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
           <button key={group+":"+i} type="button" title={file.name} aria-label={t("Remove {name}",{name:file.name})} disabled={!!busy}
             onClick={()=>change({files:files.filter((_,j)=>j!==i),example:false})}>
             <Paperclip size={14}/><span>{file.name}</span><X size={15}/></button>)}</div>}
-        <textarea rows={3} maxLength={2000} value={goal} aria-label={t("Learning goal")} disabled={!!busy}
-          placeholder={t(exam?"My exam is in 3 days. Focus on SQL, normalization and transactions.":"For example, follow my database lectures and include two SQL exercises per chapter.")}
+        <textarea rows={3} maxLength={2000} value={!exam && target ? display(course || {},"name") || "" : goal} readOnly={!exam && !!target} aria-label={t(exam?"Learning goal":"Course name")} disabled={!!busy}
+          placeholder={t(exam?"My exam is in 3 days. Focus on SQL, normalization and transactions.":"Course name")}
           onChange={e=>{setError("");const next=e.target.value;change({[mode]:next,...(exam && sprintDays(next,null)!==sprintDays(goal,null)?{days:sprintDays(next,state.days)}:{})});}}/>
         <div className="studio-buttons">
           <button type="button" disabled={!!busy} aria-pressed={!exam} onClick={()=>change({mode:"normal"})}><Presentation size={17}/>{t("Regular classes")}</button>
@@ -228,7 +269,7 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
             {Array.from({length:30},(_,i)=><option key={i} value={i+1}>{i?t("{n} days",{n:i+1}):t("1 day")}</option>)}
           </select>}
           <button type="button" className="btn primary" disabled={!!busy} onClick={()=>build(!!ask)}>
-            {t(unchanged && !!ask===resume.preview.useAI?"Resume plan discussion":ask?"Discuss plan":exam?"Preview plan":"Preview course")}<ArrowRight size={17}/></button>
+            {t(!exam ? (target?"Open course":"New course") : unchanged && !!ask===resume.preview.useAI?"Resume plan discussion":ask?"Discuss plan":exam?"Preview plan":"Preview course")}<ArrowRight size={17}/></button>
         </div>
       </div>
     </div>
@@ -240,10 +281,10 @@ export function CourseBuilder({builder,db,courses,ask,save,modelLink}) {
         <option value="">{t("New course")}</option>
         {courses.map(c=><option value={c.id} key={c.id}>{display(c,"name")}</option>)}
       </select>}
-      {!busy && !goal && <button onClick={fillExample}>
+      {exam && !busy && !goal && <button onClick={fillExample}>
         {t(files.length||target?"Use an example goal":"Try the database example")}<ArrowUpRight size={15}/></button>}
-      {!ask && !busy && modelLink}
-      {ask && !busy && <button onClick={()=>build(false)}>{t("Use local outline")}</button>}
+      {exam && !ask && !busy && modelLink}
+      {exam && ask && !busy && <button onClick={()=>build(false)}>{t("Use local outline")}</button>}
     </div>
   </>;
 }

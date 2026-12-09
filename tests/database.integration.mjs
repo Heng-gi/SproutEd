@@ -15,7 +15,7 @@ import { legacySeed } from "../src/legacyExamples.js";
 import { cleanAccountExamples } from "../server/example-cleanup.ts";
 import { markItems, restoreItems } from "../src/itemRecovery.js";
 
-test("browser API and the 36 PostgreSQL tables", async (t) => {
+test("browser API and the PostgreSQL workspace", async (t) => {
   const modelCalls = [];
   const modelBase = "https://models.example.test/v1";
   const pool = await connectDatabase(),
@@ -99,6 +99,15 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     return { res, packet, before };
   }
   const pass = (res) => assert.equal(res.status, 200, JSON.stringify(res.result));
+  await t.test("save extracted NUL characters without moving offsets and read repaired worksheet text",async()=>{
+    const {res}=await change(s=>s.documents.push({...s.documents[0],id:"repaired-text",name:"Practice.txt",type:"TXT",demo:false,
+      text:"ABC\u0000DEF",pageStarts:[],generatedText:true}));
+    assert.equal(res.status,200,JSON.stringify(res.result));
+    const restored=(await snapshot()).state.documents.find(d=>d.id==="repaired-text");
+    assert.equal(restored.text,"ABC DEF");
+    const file=await fetch(base+"files/repaired-text",{headers:{Cookie:first.cookie}});
+    assert.equal(await file.text(),"ABC DEF");
+  });
   await t.test("new accounts start with one SQL example, empty visits and separate changes", async () => {
     const a = await register();
     const b = await register();
@@ -202,7 +211,7 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
         tables.some((t) => Object.values(t)[0] === name),
         name,
       );
-    assert.equal(tableNames.length + 5, 38);
+    assert.equal(tableNames.length + 5, 42);
     {
       const restarted = await connectDatabase();
       try {
@@ -304,7 +313,7 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     const query = "数据库索引如何工作？";
     const runChat = (mode, who = owner, courseId = ownCourse, policy = {}, documents) => req("ai/chat", "POST", {
       ...(who === owner ? savedTarget("chat") : chat), messages:[{role:"user", content:query}],
-      retrieval:{courseId, query, documents, policy:{mode, minScore:0.1, ...policy},
+      retrieval:{...(courseId===null ? {scope:"workspace"} : {courseId}), query, documents, policy:{mode, minScore:0.1, ...policy},
         embedding:who === owner ? savedTarget("embedding") : model("embedding"),
         rerank:who === owner ? savedTarget("rerank") : model("rerank")},
     }, who);
@@ -316,6 +325,12 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     const prompt = modelCalls.at(-1).body.messages.at(-1).content;
     assert.match(prompt, /索引使用 B\+ Tree/);
     assert.doesNotMatch(prompt, /OLD_SECRET|OUTSIDE_SECRET/);
+    pass(await runChat("keyword",owner,null,{minScore:0,topN:8,topK:8}));
+    const wholeLibrary=modelCalls.at(-1).body.messages.at(-1).content;
+    assert.match(wholeLibrary,/OUTSIDE_SECRET/);
+    assert.doesNotMatch(wholeLibrary,/OLD_SECRET/);
+    pass(await runChat("keyword",outsider,null,{minScore:0,topN:8,topK:8}));
+    assert.doesNotMatch(modelCalls.at(-1).body.messages.at(-1).content,/OUTSIDE_SECRET/);
     pass(await runChat("keyword", owner, ownCourse, {}, ["absent"]));
     assert.equal(modelCalls.at(-1).body.messages.at(-1).content, query);
     pass(await runChat("keyword", owner, ownCourse, {}, ["rag-index"]));

@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { RequestOptions } from "node:http";
 import type { LookupAddress } from "node:dns";
 
-export type ModelFetcher = (url: string | URL, options: {method: string; headers: Record<string,string>; body?: string; signal: AbortSignal; redirect?: RequestRedirect}) => Promise<{ok: boolean; status: number; json?: () => Promise<unknown>}>;
+export type ModelFetcher = (url: string | URL, options: {method: string; headers: Record<string,string>; body?: string; signal: AbortSignal; redirect?: RequestRedirect}) => Promise<{ok: boolean; status: number; pageText?: () => string; contentType?: string; json?: () => Promise<unknown>}>;
 import {lookup} from "node:dns/promises";
 import {request as requestHTTP} from "node:http";
 import {request as requestHTTPS} from "node:https";
@@ -134,7 +134,8 @@ export function createModelFetcher(allowPrivate: boolean): ModelFetcher {
         if (bytes > responseLimit) throw new ApiError(502, "The model provider response was too large.");
         chunks.push(chunk);
       }
-      return {ok:true, status, json:async () => JSON.parse(Buffer.concat(chunks).toString("utf8"))};
+      const text = Buffer.concat(chunks).toString("utf8");
+      return {ok:true, status, contentType:incoming.headers["content-type"], pageText:()=>text, json:async () => JSON.parse(text)};
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ApiError) throw error;

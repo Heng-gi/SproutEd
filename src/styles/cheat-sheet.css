@@ -32,13 +32,13 @@
 }
 .sheet-paper {
   padding:clamp(16px, 2.7cqw, 38px); border:1px solid var(--line); box-shadow:var(--shadow-sm);
-  background:var(--bg); color:var(--fg); overflow-wrap:anywhere; font-size:var(--sheet-size); line-height:1.55;
+  background:var(--bg); color:var(--fg); overflow-wrap:anywhere; font-size:var(--sheet-size); line-height:1.32;
 }
 .sheet-caption { justify-content:space-between; border-bottom:2px solid currentColor; padding-bottom:10px; margin-bottom:16px; }
 .sheet-caption h2 { font-size:1.42em; line-height:1.3; }
 .sheet-caption span { flex:none; color:var(--muted); font-size:.9em; }
-.sheet-grid { column-count:var(--sheet-columns); column-gap:2.1em; column-rule:1px solid var(--line); }
-.sheet-grid article { display:inline-block; vertical-align:top; width:100%; break-inside:avoid; margin-bottom:1.25em; }
+.sheet-grid { column-count:var(--sheet-columns); column-gap:1.2em; column-rule:1px solid var(--line); }
+.sheet-grid article { display:inline-block; vertical-align:top; width:100%; break-inside:avoid; margin-bottom:.6em; }
 .sheet-heading { gap:.45em; margin-bottom:.35em; }
 .sheet-heading > span { flex:none; white-space:nowrap; color:var(--ok); font:600 .94em ui-monospace,monospace; }
 .sheet-heading h3 { font-size:1.1em; font-weight:650; line-height:1.35; }

@@ -57,6 +57,22 @@ export function workspace(t: StoredTables, preferences: unknown): WorkspaceState
         (allowedFolders ? allowedFolders.has(f.name) : inCourse(f)))
       .map((f) => f.name);
   }
+  const owners=mapById(s.courses);
+  for(const plan of t.study_plans) {
+    const course=owners.get(plan.course_id)!;
+    (course.studyPlans ||= {})[plan.plan_key]=plan.outline;
+  }
+  const byDay=new Map<string,{documents:string[];exercises:string[]}>();
+  const dayKey=(row:StoredRow)=>JSON.stringify([row.course_id,row.plan_key,row.day_no]);
+  for(const day of t.study_plan_days.sort((a,b)=>a.day_no-b.day_no)) {
+    const course=owners.get(day.course_id)!;
+    const task={topic:day.topic,reading:day.reading,done:day.done,documents:[] as string[],exercises:[] as string[],
+      ...(day.question!=null && {question:day.question,answer:day.answer})};
+    ((course.studySchedules ||= {})[day.plan_key] ||= []).push(task);
+    byDay.set(dayKey(day),task);
+  }
+  for(const link of t.study_plan_day_documents.sort((a,b)=>a.position-b.position)) byDay.get(dayKey(link))!.documents.push(link.document_id);
+  for(const link of t.study_plan_day_questions.sort((a,b)=>a.position-b.position)) byDay.get(dayKey(link))!.exercises.push(link.question_id);
   const order = (a: WorkspaceItem, b: WorkspaceItem) => Number(a.createdAt) - Number(b.createdAt) || a.id.localeCompare(b.id);
   s.courses.sort(order);
   for (const row of t.documents) {

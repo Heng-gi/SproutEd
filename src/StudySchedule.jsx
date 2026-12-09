@@ -4,9 +4,9 @@ import {useLanguage} from "./language";
 import {MessageMarkdown} from "./MessageMarkdown";
 import {plans} from "./coursePlan";
 
-export function StudySchedule({mode,plan,tasks,docs,questions,openDoc,practice,toggle}) {
+export function StudySchedule({mode,plan,tasks,docs,questions,openDoc,practice,retry,toggle}) {
   const {t}=useLanguage();
-  const exam=mode==="exam";
+  const exam=mode.startsWith("exam");
   const completed=tasks.filter(item=>item.done).length;
   const [index,setIndex]=useState(()=>Math.max(0,tasks.findIndex(item=>!item.done)));
   const current=tasks[index] || tasks[0];
@@ -14,7 +14,7 @@ export function StudySchedule({mode,plan,tasks,docs,questions,openDoc,practice,t
   const exercises=current.exercises.map(id=>questions.find(q=>q.id===id)).filter(Boolean);
   return <section className="study-schedule">
     <div className="section-title">
-      <h2>{t(plans[mode])}</h2>
+      <h2>{t(plans[exam?"exam":mode])}</h2>
       <span>{t("{done}/{total} complete",{done:completed,total:tasks.length})}</span>
     </div>
     <div className="study-units">
@@ -31,6 +31,7 @@ export function StudySchedule({mode,plan,tasks,docs,questions,openDoc,practice,t
       {current.documents.length>materials.length && <small>{t("Some materials are no longer available.")}</small>}
       {exercises.length>0 && <button className="link" onClick={()=>practice(exercises)}>
         <BookOpen size={16}/>{t("Practice assigned questions ({n})",{n:exercises.length})}</button>}
+      {retry?.(tasks.indexOf(current))}
       {current.question && <div className="study-quiz">
         <b>{t("Self-test")}</b>
         <MessageMarkdown text={current.question}/>

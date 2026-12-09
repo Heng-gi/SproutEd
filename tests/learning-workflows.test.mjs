@@ -218,3 +218,12 @@ test("multimodal vision + OCR dual-track sends images to vision models, skips fo
   assert.equal(typeof calls[1], "string");
   assert.equal(reply, "OCR fallback answer");
 });
+
+test("keyless textbook search returns original pages",async()=>{
+  const found=await searchQuestions("SQL exercises","en",new AbortController().signal,"",async url=>{
+    assert.equal(url.hostname,"en.wikibooks.org");
+    assert.equal(url.searchParams.get("srsearch"),"SQL exercises");
+    return Response.json({query:{search:[{title:"SQL Exercises"}]}});
+  });
+  assert.equal(found[0].url,"https://en.wikibooks.org/wiki/SQL_Exercises");
+});
