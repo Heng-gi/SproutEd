@@ -4,7 +4,8 @@ import {workspaceZoom} from "./theme";
 
 const defaultWidth = 232;
 const widthKey = "ailearner-sidebar-width";
-const heightKey = "ailearner-reading-tree-height";
+const treeHeightKey = "ailearner-reading-tree-height";
+const recentHeightKey = "ailearner-recent-height";
 const clamp = (value, min, max) => Math.max(min, Math.min(max, Math.round(value)));
 
 function readSize(key) {
@@ -98,21 +99,23 @@ export function SidebarResizeHandle({width, setWidth}) {
     onSave={size => saveSize(widthKey, size)} onReset={() => { setWidth(defaultWidth); saveSize(widthKey, null); }}/>;
 }
 
-export function SidebarSections({tree, children}) {
+export function SidebarSections({recent, folded, children}) {
+  if (!recent) return children;
+  return <SplitSidebar panel={recent} folded={folded}>{children}</SplitSidebar>;
+}
+
+function SplitSidebar({panel, folded, children}) {
   const {t} = useLanguage();
-  const [preferred, setPreferred] = useState(() => readSize(heightKey));
+  const [preferred, setPreferred] = useState(() => readSize(recentHeightKey) ?? readSize(treeHeightKey));
   const [space, setSpace] = useState({available: 0, navigation: 0});
   const sections = useRef(null);
   const links = useRef(null);
-  const hasTree = Boolean(tree);
 
   useLayoutEffect(() => {
-    if (!hasTree) return;
     const container = sections.current;
     const navigation = links.current.firstElementChild;
-    const separator = links.current.nextElementSibling;
     function measure() {
-      const available = container.clientHeight - separator.offsetHeight;
+      const available = container.clientHeight - links.current.nextElementSibling.offsetHeight;
       const naturalHeight = navigation.offsetHeight;
       setSpace(previous => previous.available === available && previous.navigation === naturalHeight
         ? previous : {available, navigation: naturalHeight});
@@ -122,18 +125,20 @@ export function SidebarSections({tree, children}) {
     observer.observe(container);
     observer.observe(navigation);
     return () => observer.disconnect();
-  }, [hasTree]);
+  }, []);
 
-  if (!hasTree) return children;
   const max = Math.max(0, space.available - 80);
-  const min = Math.min(96, max);
-  const height = clamp(preferred ?? space.available - space.navigation, min, max);
-  return <div className="sidebar-sections" ref={sections} style={{"--tree-height": height + "px"}}>
+  const min = Math.min(folded ? 46 : 96, max);
+  const automatic = space.available - space.navigation;
+  const height = clamp(folded ? automatic : preferred ?? automatic, min, max);
+  return <div className="sidebar-sections" ref={sections} data-auto={preferred == null || undefined} style={{"--panel-height": height + "px"}}>
     <div className="sidebar-links" ref={links}>{children}</div>
-    <ResizeHandle className="tree-resize" orientation="horizontal" value={height} min={min} max={max}
-      aria-controls="reading-tree" aria-label={t("Resize conversation tree")} title={t("Drag to resize conversation tree. Double-click to reset.")}
-      onChange={setPreferred} onSave={size => saveSize(heightKey, size)}
-      onReset={() => { setPreferred(null); saveSize(heightKey, null); }}/>
-    {tree}
+    {folded ? <div className="tree-resize folded" /> : <ResizeHandle className="tree-resize" orientation="horizontal" value={height} min={min} max={max}
+      aria-controls="rail-recent"
+      aria-label={t("Resize recently opened")}
+      title={t("Drag to resize recently opened. Double-click to reset.")}
+      onChange={setPreferred} onSave={size => saveSize(recentHeightKey, size)}
+      onReset={() => { setPreferred(null); saveSize(recentHeightKey, null); saveSize(treeHeightKey, null); }}/>}
+    {panel}
   </div>;
 }

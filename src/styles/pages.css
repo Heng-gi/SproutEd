@@ -40,6 +40,15 @@
   max-width: 100%;
 }
 
+.page.course-overview {
+  padding-top: 18px;
+}
+
+.course-overview > .course-list-back {
+  margin: 0 0 10px -8px;
+  min-height: 36px;
+}
+
 .page-heading:has(+ .course-description) {
   margin-bottom: 8px;
 }

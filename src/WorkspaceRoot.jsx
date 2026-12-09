@@ -3,8 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Languages } from "lucide-react";
 import { App } from "./App";
 import { useLanguage } from "./language";
-import { api, jsonOptions, WorkspaceClient, uploadOriginal, clearDeletedAccountCache } from "./workspaceClient";
-import { isPagedDocument, loadDocumentFile } from "./studyContext";
+import { api, jsonOptions, WorkspaceClient, clearDeletedAccountCache } from "./workspaceClient";
 import { AuthShowcase } from "./components/AuthShowcase";
 import logoUrl from "./assets/logo.svg";
 
@@ -22,7 +21,6 @@ export function WorkspaceRoot() {
   const [step, setStep] = useState("loading"),
     [register, setRegister] = useState(false),
     [status, setStatus] = useState({});
-  const [missingOriginals, setMissingOriginals] = useState(0);
   const [client, setClient] = useState(null),
     [username, setUsername] = useState(""),
     [error, setError] = useState(""),
@@ -37,7 +35,6 @@ export function WorkspaceRoot() {
     setClient(null);
     setUsername("");
     setStatus({});
-    setMissingOriginals(0);
     setRegister(false);
     setError(message);
     setNotice(notice);
@@ -158,25 +155,8 @@ export function WorkspaceRoot() {
     setNotice("");
     try {
       const body = { username: data.get("username"), password: data.get("password") };
-      if (register && data.has("import")) {
-        const legacy = JSON.parse(localStorage.getItem("learning-v1"));
-        delete legacy.ai;
-        body.previousWorkspace = legacy;
-      }
       const { id, username } = await api(register ? "register" : "login", jsonOptions("POST", body));
       announceAccountChange();
-      let missing = 0;
-      for (const doc of body.previousWorkspace?.documents || []) {
-        if (doc.demo || doc.trash || !isPagedDocument(doc.type)) continue;
-        try {
-          const file = await loadDocumentFile(doc.id);
-          if (file) await uploadOriginal(doc.id, file, id);
-          else missing++;
-        } catch {
-          missing++;
-        }
-      }
-      setMissingOriginals(missing);
       await load(id, username);
     } catch (err) {
       setError(err.message);
@@ -204,15 +184,6 @@ export function WorkspaceRoot() {
             }
           }}
         />
-        {missingOriginals > 0 && (
-          <div className="db-status" role="status">
-            {label(
-              "有 " + missingOriginals + " 份导入文档缺少原件，打开文档时可重新选择。",
-              missingOriginals + " imported documents need their original file. Open the document to reselect it.",
-            )}
-            <button onClick={() => setMissingOriginals(0)}>{label("知道了", "Dismiss")}</button>
-          </div>
-        )}
         {(status.saving || status.message) && (
           <div className="db-status" role="status">
             {status.saving ? label("正在保存…", "Saving…") : t(status.message)}
@@ -238,7 +209,6 @@ export function WorkspaceRoot() {
         )}
       </>
     );
-  const legacy = !!localStorage.getItem("learning-v1");
   return (
     <main className="account-page">
       <div className="account-left">
@@ -257,8 +227,12 @@ export function WorkspaceRoot() {
             <p role="status">{label("正在读取学习空间…", "Opening workspace…")}</p>
           ) : step === "offline" ? (
             <>
-              <h1>{label("无法连接后端", "Backend unavailable")}</h1>
-              <p className="account-subtitle" role="alert">{t(error)}</p>
+              <h1>{error === "无法连接项目数据库，请检查数据库连接。"
+                ? label("数据库连接失败", "Database connection failed")
+                : label("无法连接后端", "Backend unavailable")}</h1>
+              <p className="account-subtitle" role="alert">{error === "无法连接项目数据库，请检查数据库连接。"
+                ? label("请确认 PostgreSQL 已启动，检查数据库连接设置后重试。", "Check that PostgreSQL is running and the database settings are correct, then retry.")
+                : t(error)}</p>
               <button className="btn primary account-submit" onClick={boot}>
                 {label("重试", "Retry")}
               </button>
@@ -269,7 +243,7 @@ export function WorkspaceRoot() {
                 <h1>{register ? label("创建学习账号", "Create an account") : label("欢迎来到 AILearner", "Welcome to AILearner")}</h1>
                 <p className="account-subtitle">
                   {register
-                    ? label("开启你的专属课程精读、分支问答与练习空间。", "Start your personal workspace for reading, branching Q&A, and practice.")
+                  ? label("开启你的专属课程精读、分支问答与练习空间。", "Start your personal workspace for reading, branching Q&A, and practice.")
                     : label("登录学习空间，继续你的课程阅读与思考。", "Sign in to continue reading, discussing, and practicing.")}
                 </p>
               </div>
@@ -293,12 +267,6 @@ export function WorkspaceRoot() {
                   maxLength={256}
                 />
               </label>
-              {register && legacy && (
-                <label className="check-label">
-                  <input type="checkbox" name="import" />
-                  {label("导入此浏览器的旧版学习记录", "Import this browser’s previous workspace")}
-                </label>
-              )}
               {error && <p role="alert" className="account-error">{t(error)}</p>}
               <button disabled={busy} className="btn primary account-submit">
                 {register ? label("注册", "Register") : label("登录", "Sign in")}

@@ -1,3 +1,4 @@
+import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useRef, useState} from "react";
 import {Check, FileText, Upload} from "lucide-react";
 import {useLanguage} from "./language";
@@ -22,7 +23,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
     }
     const controller = new AbortController();
     job.current = controller;
-    setReading(true);
+    setReading({done:0,total:selected.length});
     setError("");
     try {
       const result = [];
@@ -42,6 +43,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
           text = `[Attached image: ${file.name} (no readable text recognized via OCR)]`;
         }
         result.push({id:uid(), name:file.name, text:excerpt(text, 32000), ...(previewUrl && {previewUrl, isImage:true})});
+        setReading({done:result.length,total:selected.length});
       }
       if (!controller.signal.aborted) addFiles(result);
     } catch {
@@ -53,7 +55,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
   const library = documents.filter(item => item.course === scope);
   return <>
     <div className="attachment-picker-head">
-      <button className="btn" disabled={reading || attachments.length >= 4} onClick={() => input.current.click()}>
+      <button className="btn" disabled={!!reading || attachments.length >= 4} onClick={() => input.current.click()}>
         <Upload size={16}/>{t("Attach local files")}
       </button>
       <span>{t("{count} of 4 attached", {count:attachments.length})}</span>
@@ -63,7 +65,7 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
         void readFiles(selected);
       }} />
     </div>
-    <p className="attachment-hint" role="status">{error || t(reading ? "Reading document…" : "Local files stay with this conversation.")}</p>
+    <p className="attachment-hint">{reading ? <WorkStatus>{t("Read {done}/{total} files",reading)}</WorkStatus> : error || t("Local files stay with this conversation.")}</p>
     <label className="attachment-course">{t("Course documents")}
       <select value={scope} onChange={e => setScope(e.target.value)}>
         {courses.map(course => <option key={course.id} value={course.id}>{display(course, "name")}</option>)}
@@ -74,13 +76,13 @@ export function AttachmentPicker({courses, courseId, documents, attachments, ind
         const active = attachments.includes(record.id);
         const available = documentContext(record) || indexing[record.id] || files[record.id];
         return <button key={record.id} type="button" aria-pressed={active}
-          disabled={reading || (!active && (!available || attachments.length >= 4))} onClick={() => toggle(record, active)}>
+          disabled={!!reading || (!active && (!available || attachments.length >= 4))} onClick={() => toggle(record, active)}>
           <FileText size={16}/><span>{record.name}{!available && <small>{t("No readable document text is available.")}</small>}</span>
           {active && <Check size={15}/>}
         </button>;
       })}
       {!library.length && <p className="muted">{t("No documents in this course.")}</p>}
     </div>
-    <div className="highlight-actions"><button className="btn primary" disabled={reading} onClick={close}>{t("Done")}</button></div>
+    <div className="highlight-actions"><button className="btn primary" disabled={!!reading} onClick={close}>{t("Done")}</button></div>
   </>;
 }

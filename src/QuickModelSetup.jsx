@@ -1,3 +1,4 @@
+import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useId, useRef, useState} from "react";
 import {uid} from "./data";
 import {useLanguage} from "./language";
@@ -29,7 +30,7 @@ function ModelConnectionForm({user, source, purpose, config, storedKey, active, 
     const controller = new AbortController();
     request.current = controller;
     setStatus(null);
-    setBusy(true);
+    setBusy(listOnly?"Loading models…":"Testing model…");
     try {
       const endpoint = custom && newConnection ? normalizeCustomModelBaseUrl(baseUrl) : normalizeBaseUrl(baseUrl);
       const enteredKey = secret.trim();
@@ -65,7 +66,7 @@ function ModelConnectionForm({user, source, purpose, config, storedKey, active, 
   }
 
   return <form className="model-editor-form" onChange={() => setStatus(null)} onSubmit={event => {event.preventDefault(); void run(false);}}>
-    <fieldset className="ai-fields" disabled={busy}>
+    <fieldset className="ai-fields" disabled={!!busy}>
       {editAddress && <label className="ai-wide">{t("API base URL")}
         <input required type={custom ? "text" : "url"} inputMode="url" autoComplete="off" spellCheck={false}
           placeholder="https://api.example.com/v1" value={baseUrl} onChange={event => {setBaseUrl(event.target.value); setRemoteModels([]);}}/>
@@ -94,7 +95,7 @@ function ModelConnectionForm({user, source, purpose, config, storedKey, active, 
     {status && <p className={status.failed ? "account-error" : "ai-help"} role={status.failed ? "alert" : "status"}>{t(status.label, status.values)}</p>}
     <div className="ai-actions">
       <button type="button" className="btn" onClick={onCancel}>{t("Cancel")}</button>
-      <button className="btn primary" type="submit" disabled={busy}>{t(busy ? "Testing model…" : "Test and save")}</button>
+      <button className="btn primary" type="submit" disabled={!!busy}>{busy?<WorkStatus>{t(busy)}</WorkStatus>:t("Test and save")}</button>
     </div>
   </form>;
 }

@@ -1,0 +1,100 @@
+.sheet-toast-link { color:inherit; text-decoration:underline; }
+.sheet-actions, .sheet-controls, .sheet-caption, .sheet-heading, .sheet-foot, .sheet-source {
+  display:flex; align-items:center; gap:8px;
+}
+.sheet-page { container-type:inline-size; }
+.sheet-page .page-heading { margin-bottom:16px; }
+.sheet-actions, .sheet-controls, .sheet-foot { flex-wrap:wrap; }
+.sheet-controls { gap:12px 20px; padding:12px 0; border-top:1px solid var(--line); }
+.sheet-page label { display:flex; align-items:center; gap:8px; font-size:.875rem; }
+.sheet-page input[type="checkbox"] { width:16px; height:16px; accent-color:var(--brand); margin:0; flex:none; }
+.sheet-controls .btn, .sheet-pick .btn, .sheet-editor .btn { min-height:36px; padding:6px 13px; font-size:.875rem; }
+.sheet-controls select { padding:5px 10px; border-radius:9px; border:1px solid var(--line); background:var(--bg); }
+.sheet-space { flex:1; }
+.sheet-panels { scroll-margin:16px; }
+.sheet-panels > * { margin:0 0 14px; }
+.sheet-pick, .sheet-editor {
+  display:grid; gap:14px; padding:18px; background:var(--bg); border:1px solid var(--line);
+  border-radius:var(--radius-md); font-size:.875rem; min-width:0; overflow-wrap:anywhere;
+}
+.sheet-files { display:flex; flex-wrap:wrap; gap:10px 22px; align-items:center; }
+.sheet-files label { min-width:0; }
+.sheet-files label:has(:disabled) { color:var(--muted); }
+.sheet-panels p { font-size:.875rem; color:var(--muted); }
+.sheet-panels .sheet-error, .sheet-panels .sheet-remove { color:var(--danger); }
+.sheet-editor label { align-items:flex-start; flex-direction:column; gap:4px; }
+.sheet-editor input, .sheet-editor textarea { width:100%; padding:8px 12px; background:var(--app-bg); border:1px solid var(--line-strong); border-radius:8px; resize:vertical; }
+.sheet-editor b, .sheet-remove { margin-right:auto; }
+.sheet-mat {
+  padding:clamp(12px, 2.4cqw, 32px);
+  background:radial-gradient(circle, var(--dot-color) .9px, transparent 1px) 0 0 / 14px 14px var(--surface);
+  border:1px solid var(--line); border-radius:var(--radius-lg);
+}
+.sheet-paper {
+  padding:clamp(16px, 2.7cqw, 38px); border:1px solid var(--line); box-shadow:var(--shadow-sm);
+  background:var(--bg); color:var(--fg); overflow-wrap:anywhere; font-size:var(--sheet-size); line-height:1.55;
+}
+.sheet-caption { justify-content:space-between; border-bottom:2px solid currentColor; padding-bottom:10px; margin-bottom:16px; }
+.sheet-caption h2 { font-size:1.42em; line-height:1.3; }
+.sheet-caption span { flex:none; color:var(--muted); font-size:.9em; }
+.sheet-grid { column-count:var(--sheet-columns); column-gap:2.1em; column-rule:1px solid var(--line); }
+.sheet-grid article { display:inline-block; vertical-align:top; width:100%; break-inside:avoid; margin-bottom:1.25em; }
+.sheet-heading { gap:.45em; margin-bottom:.35em; }
+.sheet-heading > span { flex:none; white-space:nowrap; color:var(--ok); font:600 .94em ui-monospace,monospace; }
+.sheet-heading h3 { font-size:1.1em; font-weight:650; line-height:1.35; }
+.sheet-heading .icon-btn { margin-left:auto; color:var(--muted); width:28px; height:28px; flex:none; }
+.sheet-body, .sheet-grid pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.sheet-grid mark { color:var(--mark-ink); background:var(--mark); border-radius:2px; }
+.sheet-grid mark[role="button"] { cursor:pointer; }
+.sheet-grid mark[role="button"]:focus-visible { outline:2px solid var(--brand); }
+.sheet-mark-tip { margin-top:10px; color:var(--muted); font-size:.8rem; }
+.sheet-mark-menu {
+  position:fixed; z-index:20; display:flex; gap:2px; padding:4px; background:var(--bg);
+  border:1px solid var(--line); box-shadow:var(--shadow-md); border-radius:var(--radius-pill);
+  transform:translateX(-50%); font-size:.82rem; white-space:nowrap;
+}
+.sheet-mark-menu button { display:flex; align-items:center; gap:6px; border-radius:var(--radius-pill); padding:6px 10px; }
+.sheet-mark-menu svg { color:var(--muted); }
+.sheet-grid pre { margin:.55em 0 0; padding:.55em .65em; border-radius:6px; background:var(--surface); color:var(--ok); font: .93em/1.55 ui-monospace,monospace; }
+.sheet-foot { color:var(--muted); font-size:.86em; justify-content:space-between; margin-top:.4em; }
+.sheet-source { padding:2px 0; text-align:left; max-width:100%; gap:2px; min-width:0; }
+.sheet-source span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.sheet-source svg, .sheet-source span + span { flex:none; }
+.sheet-source:hover { color:var(--brand); background:none; text-decoration:underline; }
+.sheet-missed { color:var(--danger); }
+.sheet-preview .pdf-reader { max-width:297mm; margin:auto; }
+.sheet-preview .pdf-sheet { border-radius:0; }
+.sheet-print-frame { position:fixed; left:-10000px; top:0; width:297mm; height:210mm; border:0; pointer-events:none; }
+@media screen {
+  .sheet-short { display:grid; grid-template-columns:repeat(var(--sheet-columns),minmax(0,1fr)); }
+  @container (max-width: 790px) {
+    .sheet-short { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .sheet-grid { column-count:2; column-gap:1.6em; }
+    .sheet-space { display:none; }
+  }
+  @container (max-width: 360px) {
+    .sheet-caption { flex-wrap:wrap; gap:4px; }
+    .sheet-caption h2 { font-size:1.18em; }
+    .sheet-paper { padding:12px; }
+    .sheet-heading { align-items:flex-start; }
+  }
+  @container (max-width: 520px) {
+    .sheet-grid { column-count:1; grid-template-columns:1fr; }
+    .sheet-controls { gap:12px; }
+    .sheet-mat { padding:6px; }
+    .sheet-page .btn { padding:7px 12px; font-size:.85rem; }
+  }
+}
+@media print {
+  html:has(.sheet-page), body:has(.sheet-page), #root:has(.sheet-page),
+  .app:has(.sheet-page), .app-main:has(.sheet-page), main:has(.sheet-page), .sheet-page, .sheet-mat, .sheet-paper {
+    display:block !important; width:auto !important; height:auto !important; min-height:0 !important;
+    max-height:none !important; overflow:visible !important; margin:0 !important; padding:0 !important;
+    background:white !important; color:black !important; zoom:1 !important; border:0; box-shadow:none;
+    container-type:normal; color-scheme:light;
+  }
+  body:has(.sheet-page) #root > :not(.app):not(:has(.sheet-page)),
+  .app:has(.sheet-page) > :not(.app-main), .app-main:has(.sheet-page) > :not(main),
+  .sheet-mark-tip, .sheet-mark-menu, .sheet-page > :not(.sheet-mat), .sheet-foot, .sheet-heading button { display:none !important; }
+  .sheet-print-frame { display:none !important; }
+}

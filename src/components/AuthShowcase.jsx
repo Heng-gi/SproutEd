@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const slidesZh = [
   {
@@ -51,35 +51,67 @@ const slidesEn = [
 export function AuthShowcase({ zh }) {
   const slides = zh ? slidesZh : slidesEn;
   const [index, setIndex] = useState(0);
-  const current = slides[index % slides.length];
+  const track = useRef(null);
+  const drag = useRef(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [reduced, setReduced] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-reduced-motion: reduce)");
+    const change = () => setReduced(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  const move = useCallback(next => {
+    const el = track.current;
+    if (!el || !el.clientWidth) return;
+    el.scrollTo({left: el.children[next].offsetLeft, behavior: reduced ? "instant" : "smooth"});
+  }, [reduced]);
+  useEffect(() => {
+    if (paused || focused || hovered || reduced) return;
+    const timer = setInterval(() => {
+      if (!document.hidden && !drag.current) move((index + 1) % slides.length);
+    }, 8000);
+    return () => clearInterval(timer);
+  }, [index, paused, focused, hovered, reduced, move, slides.length]);
 
   return (
-    <aside className="account-showcase" aria-hidden="true">
+    <aside className="account-showcase" aria-label={zh ? "功能介绍" : "Feature tour"}
+      onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+      onFocus={() => setFocused(true)} onBlur={e => setFocused(e.currentTarget.contains(e.relatedTarget))}>
       <div className="account-showcase-stack">
-        <div className="account-showcase-card">
-          <p className="account-showcase-quote">
-            {current.before}
-            <span className="account-showcase-highlight">{current.highlight}</span>
-            {current.after}
-          </p>
-          <div className="account-showcase-meta">
-            <div>
-              <strong>{current.author}</strong>
-              <span>{current.role}</span>
-            </div>
-          </div>
+        <div className="account-showcase-track" ref={track}
+          onScroll={e => {
+            const el = e.currentTarget;
+            if (el.clientWidth) setIndex(Math.min(slides.length - 1, Math.max(0, Math.round(el.scrollLeft / el.clientWidth))));
+          }}
+          onPointerDown={e => {
+            if (e.pointerType !== "mouse" || e.button !== 0) return;
+            drag.current = e.clientX;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerUp={e => {
+            if (drag.current == null) return;
+            const distance = e.clientX - drag.current;
+            drag.current = null;
+            if (Math.abs(distance) > 30) move(Math.max(0, Math.min(slides.length - 1, index - Math.sign(distance))));
+          }}
+          onLostPointerCapture={() => { drag.current = null; }}>
+          {slides.map((slide, i) => <article className="account-showcase-card" key={i} aria-hidden={index !== i}>
+            <p className="account-showcase-quote">{slide.before}<span className="account-showcase-highlight">{slide.highlight}</span>{slide.after}</p>
+            <div className="account-showcase-meta"><div><strong>{slide.author}</strong><span>{slide.role}</span></div></div>
+          </article>)}
         </div>
       </div>
       <div className="account-showcase-pills">
-        {slides.map((slide, i) => (
-          <button
-            key={slide.author}
-            type="button"
-            tabIndex={-1}
-            className={"account-showcase-pill" + (i === index ? " active" : "")}
-            onClick={() => setIndex(i)}
-          />
-        ))}
+        {slides.map((slide, i) => <button key={i} type="button"
+          aria-label={slide.author} title={slide.author} aria-current={i === index || undefined}
+          className={"account-showcase-pill" + (i === index ? " active" : "")} onClick={() => move(i)} />)}
+        {!reduced && <button className="tour-playback" type="button" aria-pressed={paused}
+          aria-label={zh ? "暂停自动轮播" : "Pause automatic rotation"} onClick={() => setPaused(!paused)}>
+          {paused ? "▶" : "Ⅱ"}
+        </button>}
       </div>
     </aside>
   );

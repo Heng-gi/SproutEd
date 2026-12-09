@@ -10,6 +10,7 @@ import { createApi } from "../server/api.ts";
 import { markAccountFiles, resumeAccountFileCleanup } from "../server/account-files.ts";
 import { keys, tableNames } from "../server/records.ts";
 import { workspaceChanges } from "../src/workspaceChanges.js";
+import { defaultSheet, clipping, generateSheet } from "../src/sheetContent.js";
 import { legacySeed } from "../src/legacyExamples.js";
 import { cleanAccountExamples } from "../server/example-cleanup.ts";
 import { markItems, restoreItems } from "../src/itemRecovery.js";
@@ -33,6 +34,8 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
           }))});
         }
         if (route.endsWith("/rerank")) return Response.json({results:body.documents.map((_, index) => ({index, relevance_score: index + 1}))});
+        if (body.messages?.[0]?.content?.startsWith("Build an exam cheat sheet"))
+          return Response.json({choices:[{message:{content:JSON.stringify({items:[{title:"SQL",text:"One row",source:1}]})}}]});
         return Response.json({choices:[{message:{content:"Test response"}}]});
       },
     }}),
@@ -122,6 +125,34 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     assert.deepEqual((await snapshot(b)).state.chats.map(c => c.id), [state.chats[0].id]);
     assert.equal((await req("history?q="+own.title, "GET", undefined, a)).result.results[0].id, own.id);
     assert.deepEqual((await req("history?q="+own.title, "GET", undefined, b)).result.results, []);
+  });
+  await t.test("cheat sheets round-trip by course, reject unrelated sources and survive source removal", async () => {
+    const owner = await register(), outsider = await register();
+    let current = await snapshot(owner);
+    const patch = changes=>req("workspace", "PATCH", {version:current.version,mutation:randomUUID(),changes}, owner);
+    const next = structuredClone(current.state);
+    const sheet = {...defaultSheet, columns:2, sources:["sql"], rows:[
+      clipping("Keep my handout excerpt",{docId:"sql",page:1}),
+      clipping("Keep the answer",{chatId:"database-example-chat",messageIndex:1}),
+    ]};
+    next.courses[0].cheatSheet = sheet;
+    next.courses.push({id:"other",name:"Other course"});
+    pass(await patch(workspaceChanges(current.state,next)));
+    current = await snapshot(owner);
+    assert.deepEqual(current.state.courses.find(c=>c.id==="database").cheatSheet,sheet);
+    assert.equal((await snapshot(outsider)).state.courses[0].cheatSheet,undefined);
+    const invalid = [{group:"courses",id:"other",set:{cheatSheet:sheet}}];
+    assert.equal((await patch(invalid)).status,422);
+    const trashed = structuredClone(current.state);
+    markItems(trashed,"documents",["sql"],"trash","sheet-trash",false);
+    pass(await patch(workspaceChanges(current.state,trashed)));
+    current = await snapshot(owner);
+    pass(await patch([{group:"purge",entries:[{kind:"documents",id:"sql"}]}]));
+    const saved=(await snapshot(owner)).state.courses.find(c=>c.id==="database").cheatSheet;
+    assert.deepEqual(saved.sources,[]);
+    assert.equal(saved.rows[0].docId,undefined);
+    assert.equal(saved.rows[0].text,"Keep my handout excerpt");
+    assert.equal(saved.rows[1].chatId,"database-example-chat");
   });
   await t.test("matching conversations stay private and image previews survive a workspace reload", async () => {
     const previewUrl = "data:image/jpeg;base64," + "A".repeat(270000);
@@ -328,6 +359,14 @@ test("browser API and the 36 PostgreSQL tables", async (t) => {
     pass(tmRes);
     const tmSystem = modelCalls.at(-1).body.messages.find(m => m.role === "system" && m.content.includes("[TreeMem-Prefix:"));
     assert.ok(tmSystem, "expected TreeMem-Prefix system message for draft child branch");
+    const generated = await generateSheet({sources:[{docId:"sql",page:1,text:"One row"}],topics:[],language:"en",
+      signal:new AbortController().signal, ask:async messages=>{
+        const reply = await req("ai/chat","POST",{...savedTarget("chat"),messages},owner);
+        pass(reply);
+        return reply.result.result;
+      }});
+    assert.equal(generated[0].docId,"sql");
+    assert.equal(generated[0].text,"One row");
     const metricsRes = await req("storage/metrics", "GET", undefined, owner);
     pass(metricsRes);
     assert.ok(metricsRes.result.treeMemory.activeNodes >= 1);

@@ -130,6 +130,9 @@ import "@fontsource/geist/latin-400.css";
 import "@fontsource/geist/latin-500.css";
 import "@fontsource/geist/latin-600.css";
 import { seed, uid } from "./data";
+import {CheatSheet} from "./CheatSheet.jsx";
+import {HomeAsk, useHomeSession} from "./HomeAsk.jsx";
+import {clipping, courseSheet, maxSheetRows} from "./sheetContent.js";
 import { importLegacyPractice } from "./legacyPractice.js";
 import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
@@ -148,6 +151,7 @@ import { PageHeading } from "./PageHeading";
 import {emptyAI, selectedModel} from "./modelSettings";
 import {askWorkspaceModel} from "./workspaceAI";
 import { SidebarResizeHandle, SidebarSections, readSidebarWidth, useSidebarExpansion } from "./SidebarResizeHandle";
+import { recentCourseItems } from "./recentCourseItems.js";
 import { NotePreview } from "./NotePreview";
 import { AttachmentPicker } from "./AttachmentPicker";
 import { PdfReader } from "./PdfReader";
@@ -168,10 +172,19 @@ import {
   supportedDocument,
 } from "./studyContext";
 import { useLanguage } from "./language";
-import {api, downloadDocumentPreview, downloadOriginal, foldedHistoryKey, jsonOptions, uploadOriginal} from "./workspaceClient";
+import {api, discardUpload, downloadDocumentPreview, downloadOriginal, foldedHistoryKey, jsonOptions, uploadOriginal} from "./workspaceClient";
+import {categories, linkSchedule, plans, stageFiles} from "./coursePlan";
+import {StudySchedule} from "./StudySchedule";
+import {WorkStatus} from "./WorkStatus";
 import brandLogo from "./assets/logo.svg?inline";
 import {defaultThemeColor, normalTextSize, readingSize, workspaceZoom} from "./theme";
 const modelSettingsRoute = "settings/ai";
+function courseRoute() {
+  return /^#(cheatsheet|overview)\/([A-Za-z0-9_-]+)$/.exec(location.hash);
+}
+function currentRoute() {
+  return courseRoute()?.[1] || location.hash.slice(1) || "home";
+}
 function I({ name = "Circle", size = 20 }) {
   const C = Icons[name] || Icons.Circle;
   return <C size={size} strokeWidth={1.7} aria-hidden="true" />;
@@ -267,8 +280,8 @@ function stored() {
 export function App({initialWorkspace,client,username,onChangeUsername,onChangePassword,onDeleteAccount,onLogout} = {}) {
   const { t: tr, display, aliases, language, toggleLanguage } = useLanguage();
   const [db, setDb] = useState(() => initialWorkspace || stored()),
-    [route, setRoute] = useState(location.hash.slice(1) || "home"),
-    [course, setCourse] = useState(() => db.recent?.find(r => db.courses.some(c => c.id === r.course && !c.trash && !c.archived))?.course ||
+    [route, setRoute] = useState(currentRoute),
+    [course, setCourse] = useState(() => courseRoute()?.[2] || db.recent?.find(r => db.courses.some(c => c.id === r.course && !c.trash && !c.archived))?.course ||
       db.courses.find(c => !c.trash && !c.archived)?.id);
   const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const historyKey = foldedHistoryKey(client?.user ?? "demo");
@@ -286,6 +299,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [trashSelection, setTrashSelection] = useState(() => new Set());
   const selectTrash = useRef(null);
   const [expanded, setExpanded] = useSidebarExpansion();
+  const [recentFolded, setRecentFolded] = useState(false);
+  const [recentScope, setRecentScope] = useState(null);
+  const [showReadingTree, setShowReadingTree] = useState(true);
   const [modal, M] = useState(null),
     [toast, T] = useState(""),
     [query, Q] = useState(""),
@@ -309,6 +325,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     [mobile, SM] = useState("document"),
     [running, setRunning] = useState({});
   const splitBandRef = useRef("mid");
+  const homeSession = useHomeSession();
   const [quick, SQuick] = useState([]),
     [quickDraft, SQD] = useState(""),
     [tab, ST] = useState("Practice"),
@@ -457,14 +474,21 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const themeColor = /^#[\da-f]{6}$/i.test(db.settings.accent) ? db.settings.accent : defaultThemeColor;
   const textScale = readingSize(db.settings.fontSize) / normalTextSize;
   const nav = [
-    ["overview", "LayoutDashboard", "Overview"],
+    ["courses", "LayoutDashboard", "My courses"],
     ["documents", "Files", "Documents"],
     ["conversations", "MessagesSquare", "Conversations"],
     ["knowledge", "BookOpen", "Knowledge"],
     ["practice", "GraduationCap", "Practice"],
+    ["cheatsheet", "FileText", "Cheat sheet"],
   ];
-  const coursePage = route === "workspace" || route === "summary" || nav.some(([path]) => path === route);
+  const coursePage = route === "workspace" || route === "summary" || route === "overview" ||
+    (route !== "courses" && nav.some(([path]) => path === route));
   const showCourseGuide = coursePage && !c;
+  const globalRecent = route === "home" || route === "courses" || (route === "workspace" && recentScope === null);
+  const sidebarRecent = !expanded ? []
+    : globalRecent
+      ? recentCourseItems(db.recent, null, libraryDocuments, db.chats.filter(chat=>activeCourseIds.has(chat.course)))
+      : coursePage && c ? recentCourseItems(db.recent, c.id, docs, chats) : [];
   const trashRows = ["courses", "documents", "chats"].flatMap(kind => db[kind]
     .filter(item => trashTab === "Trash" ? item.trash : item.archived && !item.trash)
     .map(item => ({kind, item, key:kind + ":" + item.id})))
@@ -633,12 +657,12 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   function pendingPreviewsForText(record) {
     return isOfficeDocument(record.type) && record.exerciseScan?.state === "queued" && !record.pageStarts;
   }
-  function go(r) {
+  function go(r, courseId = c?.id) {
     setBlockedComposer(null);
     if (r !== "workspace" && r !== modelSettingsRoute && pendingChat) C(pendingChat.parent || null);
     if (r !== modelSettingsRoute) setSetupOrigin(null);
     if (window.innerWidth <= 760) setExpanded(false);
-    location.hash = r;
+    location.hash = (r === "cheatsheet" || r === "overview") && courseId ? r + "/" + courseId : r;
     setRoute(r);
     Q("");
     F("All");
@@ -647,7 +671,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     H(false);
   }
   useEffect(() => {
-    const f = () => setRoute(location.hash.slice(1) || "home");
+    const f = () => {
+      const selected = courseRoute()?.[2];
+      if (selected) setCourse(selected);
+      setRoute(currentRoute());
+    };
     addEventListener("hashchange", f);
     return () => removeEventListener("hashchange", f);
   }, []);
@@ -816,7 +844,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     ST("Practice");
     setCourse(id);
     SFolder("All folders");
-    go(keepPage && ["documents", "conversations", "knowledge", "practice"].includes(route) ? route : "overview");
+    go(keepPage && ["documents", "conversations", "knowledge", "practice", "cheatsheet"].includes(route) ? route : "overview", id);
     mainRef.current?.scrollTo(0, 0);
   }
   function setReadingPage(d,n) {
@@ -832,6 +860,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       return;
     }
     recordOpen("document",id);
+    if (route !== "workspace") { setRecentScope(d.course); setShowReadingTree(true); }
     D(id);
     setCourse(d.course);
     const available = db.chats.filter(x => x.doc === id && !x.trash && !x.archived);
@@ -861,6 +890,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   function openChat(id, t = db.chats.find((x) => x.id === id)) {
     if (!t || t.trash) return;
     recordOpen("conversation",id);
+    if (route !== "workspace") { setRecentScope(t.course); setShowReadingTree(true); }
     M(null);
     C(id);
     setCourse(t.course);
@@ -927,6 +957,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const sourceChat = origin === "doc" ? null : db.chats.find((item) => item.id === origin);
     SS({
       ...anchor,
+      sheetText:selection.getRangeAt(0).toString().trim().slice(0,4001),
       ...(root.classList.contains("message-markdown") && {renderedAnchor:true}),
       doc: sourceChat ? sourceChat.doc : doc?.id,
       page: pageOverride || doc?.page || 1,
@@ -938,9 +969,28 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   }
   function useSelection(action, sel = selection) {
     if (!sel || (busy && action === "quote")) return;
+    if (action === "sheet") {
+      SS(null);
+      window.getSelection()?.removeAllRanges();
+      const text = (sel.sheetText || sel.text).trim();
+      if (!text || !c) return;
+      if (text.length > 4000) return notify("Select a shorter passage (up to 4,000 characters).");
+      const sheet = courseSheet(c);
+      const source = sel.chat ? {chatId:sel.chat, messageIndex:sel.messageIndex} : {docId:sel.doc, page:sel.page};
+      if (sheet.rows.some(row=>row.text===text && Object.keys(source).every(key=>row[key]===source[key])))
+        return notify("Already in this cheat sheet.");
+      if (sheet.rows.length >= maxSheetRows) return notify("A sheet holds up to 120 entries. Remove some before adding more.");
+      const row = clipping(text,source);
+      update(state=>{
+        const owner = state.courses.find(item=>item.id===c.id);
+        if (owner) owner.cheatSheet = {...sheet, rows:[...sheet.rows,row]};
+      });
+      notify("Added to cheat sheet.");
+      return;
+    }
     const old = db.highlights.find((h) => sameAnchor(h, sel));
     const id = old?.id || refs.find((r) => sameAnchor(r, sel))?.id || uid();
-    const {left, top, chats: linkedChats, note, manual, ...anchor} = sel;
+    const {left, top, sheetText, chats: linkedChats, note, manual, ...anchor} = sel;
     const ref = {...anchor, id};
     if (action === "note") {
       M({type:"passage-note", anchor:ref});
@@ -1202,8 +1252,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const next = queued.find(record => !documentJobs.current.has(record.id) && !officeJobs.current.has(record.id));
     if (next) void scanDocument(next);
   }, [db.documents, db.courses, modelReady, indexing, uploadedFiles]);
-  function addDocumentAttachment(record) {
-    setAttachments(previous => previous.includes(record.id) || previous.length >= 4 ? previous : [...previous, record.id]);
+  function addDocumentAttachment(record,setFiles) {
+    setFiles(previous => previous.includes(record.id) || previous.length >= 4 ? previous : [...previous, record.id]);
     if (!documentContext(record) && !indexing[record.id] && uploadedFiles[record.id]) {
       indexDocument(record, uploadedFiles[record.id]);
     }
@@ -1399,7 +1449,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const question = {id:uid(),createdAt:Date.now(),role:"user", text:quickDraft.trim()};
     const controller = new AbortController();
     quickRequest.current = controller;
-    setQuickBusy(true);
+    setQuickBusy(question.createdAt);
     setQuickError("");
     try {
       const courseId = quickCourse.current ?? (coursePage ? c?.id : null) ?? null;
@@ -1436,27 +1486,65 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setPageJump(v => v + 1);
     update(s=>setReadingPage(s.documents.find(x=>x.id===doc.id),n));
   }
-  async function upload(files) {
-    if (!c) return M({type:"new-course"});
-    let selected = [...files].filter(f => supportedDocument(f.name));
-    if (!selected.length) return notify("Choose a supported document file.");
-    let records = selected.map(f => ({
+  function uploadRecord(f,courseId,folder="Uncategorized") {
+    return {
       id: uid(),
-      course: c.id,
+      course: courseId,
       name: f.name,
       originalName: f.name,
       bytes: f.size,
       type: documentType(f.name),
       pages: null,
       page: 1,
-      folder: "Uncategorized",
+      folder,
       updatedAt: Date.now(),
       opened: "Today",
       demo: false,
       autoKnowledgePending:true,
       summaryPending:true,
       exerciseScan:{state:"queued"},
-    }));
+    };
+  }
+  function indexUploads(records,selected) {
+    selected.forEach((f, i) => {
+      const record = records[i];
+      if (record.type === "PDF" || isImageDocument(record.type)) {
+        setUploadedFiles(previous => ({...previous, [record.id]:f}));
+      }
+      if (client ? !isOfficeDocument(record.type) : !["PPT", "DOC"].includes(record.type)) indexDocument(record, f);
+    });
+  }
+  async function saveStudyPlan({target,files,mode,name,text,goal,tasks,sources},signal,progress) {
+    const id=target || uid();
+    const entries=files.map(({file,group})=>({file,record:uploadRecord(file,id,tr(categories[group]))}));
+    const discard=({record})=>client ? discardUpload(record.id,client.user) : deleteDocumentFile(record.id);
+    await stageFiles(entries,({file,record})=>client ? uploadOriginal(record.id,file,client.user,signal)
+      : saveDocumentFile(record.id,file),discard,signal,progress);
+    if (signal.aborted || (target && !currentCourses.current.some(row=>row.id===id && !row.archived && !row.trash))) {
+      await Promise.allSettled(entries.map(discard));
+      throw new Error("This course is no longer available.");
+    }
+    const records=entries.map(e=>e.record);
+    if(client)for(const record of records)if(isOfficeDocument(record.type))pendingPreviews.current.add(record.id);
+    update(state=>{
+      const course=target ? state.courses.find(row=>row.id===id) :
+        {id,name,description:goal.replace(/\s+/g," ").slice(0,160),icon:"BookOpen"};
+      if(!target)state.courses.push(course);
+      course.updatedAt=Date.now();
+      course.studyPlans={...course.studyPlans,[mode]:text};
+      course.studySchedules={...course.studySchedules,[mode]:linkSchedule(tasks,sources,records)};
+      state.folderNames||={};
+      state.folderNames[id]=[...new Set([...(state.folderNames[id]??state.folders??[]),...records.map(d=>d.folder)])];
+      state.documents.unshift(...records);
+    });
+    indexUploads(records,entries.map(e=>e.file));
+    switchCourse(id);
+  }
+  async function upload(files) {
+    if (!c) return M({type:"new-course"});
+    let selected = [...files].filter(f => supportedDocument(f.name));
+    if (!selected.length) return notify("Choose a supported document file.");
+    let records = selected.map(f => uploadRecord(f,c.id));
     let failures=[];
     if(client) {
       const results=await Promise.allSettled(records.map((r,i)=>uploadOriginal(r.id,selected[i],client.user)));
@@ -1470,15 +1558,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       if (s.courses.some(item => item.id === c.id && !item.trash && !item.archived)) s.documents.unshift(...records);
     });
     recordOpen("document",records[0].id);
-    selected.forEach((f, i) => {
-      const record = records[i];
-      if (record.type === "PDF" || isImageDocument(record.type)) {
-        setUploadedFiles(previous => ({...previous, [record.id]:f}));
-      }
-      if (!client)
-        saveDocumentFile(record.id, f).catch(() => notify("This browser could not keep a copy of the document."));
-      if (client ? !isOfficeDocument(record.type) : !["PPT", "DOC"].includes(record.type)) indexDocument(record, f);
-    });
+    if (!client) selected.forEach((f,i)=>saveDocumentFile(records[i].id,f)
+      .catch(()=>notify("This browser could not keep a copy of the document.")));
+    indexUploads(records,selected);
     M(null);
     D(records[0].id);
     C(null);
@@ -1878,18 +1960,34 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     </section>;
   }
   function home() {
-    const courses = db.courses.filter(x => !x.trash && !x.archived);
-    const recent = continueLearning();
+    const records=attachmentRecords(homeSession.files);
+    function submit() {
+      if (!homeSession.draft.trim() || homeSession.pending) return;
+      if (!modelReady) return requestConnection("home");
+      const context = tutorMemory(db, null, homeSession.draft.trim());
+      if (records.some(item=>!documentContext(item))) return notify("No readable document text is available.");
+      const copies=records.map(item=>messageAttachment(item,null));
+      homeSession.send((turns,signal)=>askModel(turns,signal,null,{context}),liveModel.id,copies);
+    }
+    return <HomeAsk session={homeSession} submit={submit} save={()=>M({type:"save-home"})}
+      studio={{db,courses:activeCourses,ask:modelReady?requestChatModel:null,save:saveStudyPlan}}
+      attach={()=>M({type:"attach-documents",home:true})} records={records}
+      docs={libraryDocuments} openSource={(id,page)=>openDoc(id,page,{resume:false})}
+      modelLink={modelReady ? modelSettingsLink(liveModel.label) : blockedComposer!=="home" && modelSettingsLink()}
+      notice={!modelReady && blockedComposer==="home" && connectionNotice("home")}>
+      {continueLearning()}
+    </HomeAsk>;
+  }
+  function myCourses() {
+    const courses = activeCourses;
     return (
       <div className="page home-page">
-        <PageHeading title={tr("My workspace")}>
+        <PageHeading title={tr("My courses")}>
           {courses.length > 0 && <B primary icon="Plus" onClick={() => M({ type: "new-course" })}>
             {tr("New course")}
           </B>}
         </PageHeading>
         {!courses.length && courseGuide()}
-        {recent}
-        {courses.length > 0 && <div className="section-title"><h2>{tr("My courses")}</h2><span>{courses.length} {tr("courses")}</span></div>}
         <div className="course-grid">
           {courses.map((x) => (
             <CourseTicketCard
@@ -1923,7 +2021,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   function overview() {
     const description = display(c, "description");
     return (
-      <div className="page">
+      <div className="page course-overview">
+        <button type="button" className="link course-list-back" onClick={() => go("courses")}>
+          <I name="ArrowLeft" size={17} />{tr("Back to my courses")}
+        </button>
         <PageHeading title={display(c, "name")}>
           <IB
             name="Ellipsis"
@@ -1935,7 +2036,19 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           <p title={description || undefined}>{description || tr("Describe this course in one sentence")}</p>
           <IB name="Pencil" label={tr("Edit course description")} onClick={() => M({type:"course-description", id:c.id})} />
         </div>
+        {Object.entries(c.studySchedules||{}).map(([mode,tasks])=>
+          <StudySchedule key={c.id+mode} mode={mode} plan={c.studyPlans[mode]} tasks={tasks} docs={docs} questions={questions}
+            openDoc={openDoc} practice={list=>{ST("Practice");startPractice(list);go("practice");}}
+            toggle={index=>update(s=>{
+              const task=s.courses.find(item=>item.id===c.id)?.studySchedules?.[mode]?.[index];
+              if(task)task.done=!task.done;
+            })}/>)}
         {continueLearning(c.id)}
+        {Object.entries(plans).map(([mode,label])=>c.studyPlans?.[mode] && !c.studySchedules?.[mode] &&
+          <details className="course-study-plan" key={c.id+mode} open>
+            <summary>{tr(label)}</summary>
+            <div>{c.studyPlans[mode]}</div>
+          </details>)}
         <section className="summary-preview">
           <div className="section-title">
             <h2>{tr("Course summary")}</h2>
@@ -1950,6 +2063,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               {summaryJob === c.id ? <I name="RefreshCw" size={18} /> : <I name="Sparkles" size={20} />}
             </button>
           </div>
+          {summaryJob === c.id && <WorkStatus>{tr("Updating the course summary…")}</WorkStatus>}
           {summary ? (
             <div className="summary-preview-body">
               <MessageMarkdown text={display(summary, "text")} />
@@ -2298,7 +2412,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         onClick={() => M({type:"add-linked-knowledge", target})} />
       {kind === "documents" && (
         indexing[record.id] || generating[record.id] ?
-          <span className="topic-status" role="status">{tr(indexing[record.id] ? "Reading document…" : "Generating knowledge points…")}</span> :
+          <WorkStatus className="topic-status">{tr(indexing[record.id] ? "Reading document…" : "Generating knowledge points…")}</WorkStatus> :
         suggestions ?
           <button className="study-topic topic-suggestion" onClick={() => M({type:"review-knowledge", id:record.id})}>
             <I name="Sparkles" size={13} />{tr("{count} AI suggestions", {count:suggestions})}
@@ -2515,8 +2629,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                   ? session.index === session.list.length - 1
                     ? tr("Finish practice")
                     : tr("Next question")
-                  : tr(grading?.pending ? "Grading answer…" : q.options || modelReady ? "Check answer" : "Save response")}
-                <I name="ArrowRight" size={18} />
+                  : grading?.pending ? <WorkStatus>{tr("Grading answer…")}</WorkStatus> : tr(q.options || modelReady ? "Check answer" : "Save response")}
+                {!grading?.pending && <I name="ArrowRight" size={18} />}
               </B>
             </div>
             {checked && <section className="answer-feedback practice-feedback" aria-live="polite">
@@ -2812,7 +2926,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                 </Empty>
               )}
               {busy && (
-                <p className="thinking" role="status">{tr("Waiting for the model…")}</p>
+                <p className="thinking"><WorkStatus startedAt={running[chatId].createdAt}>{tr("Waiting for the model…")}</WorkStatus></p>
               )}
             </div>
             <div className="composer-wrap">
@@ -2957,6 +3071,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     }
     void refreshCourseSummary(course, readable, {force: true});
   }
+  function sheetPage() {
+    return <CheatSheet key={c.id} course={c} docs={docs} chats={chats} state={db} update={update}
+      openDoc={openDoc} openMessage={(thread,index)=>{
+        openChat(thread.id,thread);
+        if (index != null) setJump("message-"+thread.id+"-"+index);
+      }} ask={requestChatModel} modelReady={modelReady} settingsLink={modelSettingsLink()}/>;
+  }
   function summaryPage() {
     const pending = docs.filter(doc => doc.summaryPending);
     const failed = pending.find(doc => summaryFailures[doc.id] || doc.textUnavailable);
@@ -2964,14 +3085,14 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       <div className="page summary-page">
         <PageHeading title={tr("Course summary")}>
           <div className="summary-page-actions">
-            <B icon="Sparkles" disabled={summaryJob === c.id} onClick={() => regenerateCourseSummary(c)}>
-              {tr(summaryJob === c.id ? "Updating the course summary…" : "Regenerate summary with AI")}
+            <B icon={summaryJob === c.id ? undefined : "Sparkles"} disabled={summaryJob === c.id} onClick={() => regenerateCourseSummary(c)}>
+              {summaryJob === c.id ? <WorkStatus>{tr("Updating the course summary…")}</WorkStatus> : tr("Regenerate summary with AI")}
             </B>
             <B icon="Pencil" onClick={() => M({type:"edit-summary", course:c.id})}>{tr("Edit")}</B>
           </div>
         </PageHeading>
-        {pending.length > 0 && <p className="muted" role="status">
-          {tr(summaryJob === c.id ? "Updating the course summary…" : !modelReady ? "Connect AI to summarize new documents." :
+        {pending.length > 0 && summaryJob !== c.id && <p className="muted" role="status">
+          {tr(!modelReady ? "Connect AI to summarize new documents." :
             failed ? "Some documents are still waiting to be summarized." : "Waiting for the new document text…")}
           {!modelReady && <> {modelSettingsLink()}</>}
           {modelReady && pending.some(doc => summaryFailures[doc.id]) && <> <button type="button" className="link"
@@ -3205,6 +3326,10 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                     icon: "BookOpen",
                   }),
                 );
+                if (modal.saveHome) {
+                  M({type:"save-home"});
+                  return;
+                }
                 switchCourse(id);
               } else if (type === "new-folder") {
                 const name = values.name.trim();
@@ -3280,12 +3405,13 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       );
     } else if (type === "attach-documents") {
       title = tr("Attach documents");
-      body = <AttachmentPicker courses={activeCourses} courseId={c.id} documents={libraryDocuments}
-        attachments={attachments} indexing={indexing} files={uploadedFiles} close={close}
-        addFiles={records => {setAttachments(previous => [...previous, ...records].slice(0, 4)); close();}}
+      const setFiles=modal.home ? homeSession.setFiles : setAttachments;
+      body = <AttachmentPicker courses={activeCourses} courseId={c?.id || ""} documents={libraryDocuments}
+        attachments={modal.home ? homeSession.files : attachments} indexing={indexing} files={uploadedFiles} close={close}
+        addFiles={records => {setFiles(previous => [...previous, ...records].slice(0, 4)); close();}}
         toggle={(record, active) => active
-          ? setAttachments(previous => previous.filter(entry => entry !== record.id))
-          : addDocumentAttachment(record)} />;
+          ? setFiles(previous=>previous.filter(entry=>entry!==record.id))
+          : addDocumentAttachment(record,setFiles)} />;
     } else if (type === "attachment-preview") {
       title = modal.attachment.name;
       body = <div className="attachment-excerpt">
@@ -3590,7 +3716,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               });
           }}/>
         </label>
-        {rememberingHistory && <p className="memory-status-pill" role="status">{tr("Summarizing past conversations…")}</p>}
+        {rememberingHistory && <WorkStatus className="memory-status-pill">{tr("Summarizing past conversations…")}</WorkStatus>}
         <CourseMemoryEvidence state={db} course={course} openDocument={openDoc} openConversation={openChat}
           editSummary={() => M({type:"edit-summary", course:course.id, fromMemory:true, fromQuick:modal.fromQuick})}
           edit={(kind, id, patch) => {
@@ -3888,6 +4014,22 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           {affected.length > 0 && <B primary onClick={() => removeMark(true)}>{tr("Also move conversations to Trash")}</B>}
         </div>
       </>;
+    } else if (type === "save-home") {
+      title = tr("Save to course");
+      body = <div className="menu-list">
+        {activeCourses.map(target=><button key={target.id} onClick={()=>{
+          const messages = homeSession.messages;
+          if (!messages.length || homeSession.pending) return;
+          const saved = {id:uid(), updatedAt:Date.now(), course:target.id, doc:null, parent:null,
+            title:messages[0].text.slice(0,45), messages};
+          update(state=>state.chats.push(saved));
+          homeSession.reset();
+          openChat(saved.id,saved);
+        }}><I name={target.icon || "BookOpen"}/>{display(target,"name")}</button>)}
+        {!activeCourses.length && <button onClick={()=>M({type:"new-course",saveHome:true})}>
+          <I name="Plus"/>{tr("New course")}
+        </button>}
+      </div>;
     } else if (type === "quick") {
       title = tr("Quick Ask");
       body = (
@@ -3920,7 +4062,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               </Empty>
             )}
           </div>
-          {quickBusy && <p role="status">{tr("Waiting for the model…")}</p>}
+          {quickBusy && <WorkStatus startedAt={quickBusy}>{tr("Waiting for the model…")}</WorkStatus>}
           {!modelReady && connectionNotice("quick")}
           {quickError && <p role="alert">{quickError} {modelReady && modelSettingsLink()}</p>}
           <form onSubmit={event => { event.preventDefault(); sendQuick(); }}>
@@ -3990,19 +4132,54 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   }
   const title =
     route === "home"
-      ? "My workspace"
+      ? "Home"
       : route === "workspace"
         ? "Reading workspace"
         : route === "summary"
           ? "Course summary"
           : nav.find((n) => n[0] === route)?.[2] ||
-            { settings: "Settings", trash: "Archive & Trash" }[route] ||
+            { overview: "Overview", settings: "Settings", trash: "Archive & Trash" }[route] ||
             "My workspace";
-  const currentNav = route === "workspace" ? "documents" : route === "summary" ? "overview" : route;
+  const currentNav = route === "workspace" ? "documents" : ["overview","summary"].includes(route) ? "courses" : route;
   function railLabel(key, values) {
     const label = tr(key, values);
     return {"aria-label": label, "data-rail-tip": expanded ? undefined : label, title: undefined};
   }
+  const readerSidebar = expanded && c && route === "workspace";
+  const recentPanel = (sidebarRecent.length > 0 || readerSidebar) && (
+    <section id="rail-recent" className="rail-recent" aria-label={tr("Recently opened")}>
+      <button className="rail-recent-toggle" aria-expanded={!recentFolded} aria-controls="rail-recent-items"
+        onClick={() => setRecentFolded(value => !value)}>
+        <span>{tr("Recently opened")}</span>
+        <I name={recentFolded ? "ChevronRight" : "ChevronDown"} size={16} />
+      </button>
+      <div id="rail-recent-items" className="rail-recent-items" hidden={recentFolded}>
+        {sidebarRecent.map(({item, isChat}) => {
+          const title = (isChat ? display(item, "title") : item.name) || tr("Untitled");
+          return <button key={(isChat ? "chat/" : "doc/") + item.id} title={title}
+            aria-current={readerSidebar && (isChat ? chatId === item.id : !chatId && docId === item.id) ? "page" : undefined}
+            onClick={() => {
+              if (isChat) openChat(item.id);
+              else openDoc(item.id, undefined, {resume:false});
+              setRecentScope(globalRecent ? null : item.course);
+              setShowReadingTree(false);
+            }}>
+            <I name={isChat ? "MessageCircle" : "FileText"} size={17} />
+            <span>{title}</span>
+          </button>;
+        })}
+      </div>
+      {readerSidebar && <>
+        <button className="rail-recent-toggle" aria-expanded={showReadingTree}
+          onClick={() => setShowReadingTree(value => !value)}>
+          <span>{tr("Course materials")}</span>
+          <I name={showReadingTree ? "ChevronDown" : "ChevronRight"} size={16}/>
+        </button>
+        {showReadingTree && <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
+          selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat}/>}
+      </>}
+    </section>
+  );
   return (
     <div className={"app " + (expanded ? "nav-expanded" : "")} style={{"--sidebar-width": sidebarWidth + "px"}}>
       <aside className="sidebar">
@@ -4014,24 +4191,22 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
             {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
         </div>
-        <SidebarSections tree={expanded && c && route === "workspace" &&
-          <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
-            selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat} />}>
+        <SidebarSections recent={recentPanel} folded={recentFolded && !readerSidebar}>
           <nav>
             <button
               className={route === "home" ? "active" : ""}
               onClick={() => go("home")}
-              {...railLabel("My courses")}
+              {...railLabel("Home")}
               aria-current={route === "home" ? "page" : undefined}
             >
               <I name="House" />
-              <span>{tr("My courses")}</span>
+              <span>{tr("Home")}</span>
             </button>
             <div className="nav-divider" />
             {nav.map(([r, icon, label]) => (
               <button key={r} {...railLabel(label)}
                 className={currentNav === r ? "active" : ""}
-                aria-current={currentNav === r ? "page" : undefined}
+                aria-current={route === r ? "page" : currentNav === r ? "location" : undefined}
                 onClick={() => go(r)}>
                 <I name={icon} />
                 <span>{tr(label)}</span>
@@ -4103,11 +4278,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               <I name="Search" size={19} />
               <span>{tr("Search")}</span>
             </button>
-            <IB
+            {route !== "home" && <IB
               name="Sparkles"
               label={tr("Quick Ask")}
               onClick={() => M({ type: "quick" })}
-            />
+            />}
           </div>
         </header>
         <main
@@ -4120,6 +4295,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           </div> : (
             {
               home,
+              courses: myCourses,
               overview,
               documents,
               conversations,
@@ -4127,6 +4303,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               practice,
               workspace,
               summary: summaryPage,
+              cheatsheet: sheetPage,
               settings,
               [modelSettingsRoute]: settings,
               trash,
@@ -4181,6 +4358,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             {tr("Quote in message")}
           </button>
           <button onClick={() => useSelection("branch")}>{tr("Start a new conversation")}</button>
+          <button onClick={() => useSelection("sheet")}>{tr("Add to cheat sheet")}</button>
           <button onClick={() => useSelection("note")}>
             {tr(db.highlights.some(h => h.note && sameAnchor(h, selection)) ? "Edit note" : "Add note")}
           </button>
@@ -4191,6 +4369,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         <div className="toast" role="status">
           <I name="Check" size={18} />
           {tr(toast)}
+          {toast === "Added to cheat sheet." && <button className="sheet-toast-link" onClick={()=>{T("");go("cheatsheet");}}>{tr("View")}</button>}
           <IB name="X" label={tr("Dismiss notification")} onClick={() => T("")} />
         </div>
       )}

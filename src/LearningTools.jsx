@@ -1,5 +1,6 @@
+import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
-import {ArrowRight, Bookmark, BookOpen, ChevronRight, ClipboardList, Clock, Ellipsis, FileText, LoaderCircle, MessageCircle, Plus, RotateCcw, Upload} from "lucide-react";
+import {ArrowRight, Bookmark, BookOpen, ChevronRight, ClipboardList, Clock, Ellipsis, FileText, MessageCircle, Plus, RotateCcw, Upload} from "lucide-react";
 import {useLanguage} from "./language";
 import {PageHeading} from "./PageHeading";
 import {uid} from "./data";
@@ -267,8 +268,7 @@ export function ExerciseImport({user, ask, configure, initialFile, active, backg
     {!source && <small className="exercise-import-note">{t("The selected Chat model receives extracted text to match questions with their original answers.")}</small>}
     {source && <div className="exercise-import-file"><FileText size={16} aria-hidden="true"/><span>{source.file.name}</span></div>}
     {progress && <div className="exercise-job-progress">
-      <LoaderCircle size={17} className="task-spinner" aria-hidden="true"/>
-      <span role="status">{t(progress.label, progress.params)}</span>
+      <WorkStatus>{t(progress.label, progress.params)}</WorkStatus>
     </div>}
     {error && <p role="alert">{t(error)}</p>}
     {source && !progress && <div className="exercise-source-actions">

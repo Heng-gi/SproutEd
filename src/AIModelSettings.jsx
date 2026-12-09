@@ -1,3 +1,4 @@
+import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useRef, useState} from "react";
 import {ArrowDownWideNarrow, Layers3, MessageSquare, Plus, Server} from "lucide-react";
 import {uid} from "./data";
@@ -300,7 +301,7 @@ function AdvancedModelSettings({user, config, updateConfig, keys}) {
               <button className="setting-button" onClick={() => setConfirm({kind:"model",id:model.id})}>{t("Remove")}</button>
             </div>
           </div>
-          {tests[model.id] && <p role={tests[model.id].failed ? "alert" : "status"}>{t(tests[model.id].label,tests[model.id].values)}</p>}
+          {tests[model.id]?.busy ? <WorkStatus>{t(tests[model.id].label)}</WorkStatus> : tests[model.id] && <p role={tests[model.id].failed ? "alert" : "status"}>{t(tests[model.id].label,tests[model.id].values)}</p>}
           {confirm?.kind === "model" && confirm.id === model.id && <div className="ai-confirm">
             <p>{t("Remove this model? Any default using it will be cleared.")}</p>
             <div className="ai-actions"><button className="btn" onClick={() => setConfirm(null)}>{t("Cancel")}</button>

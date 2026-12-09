@@ -18,7 +18,22 @@ export type WorkspaceItem = {
   trash?: boolean;
   deletedAt?: number | null;
 };
-export type CourseItem = WorkspaceItem & { name: string; memoryEnabled?: boolean; description?: string; icon?: string };
+export type CourseSheet = {
+  columns: 2 | 3; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
+  sources?: string[];
+  rows: { id: string; title: string; text: string; example?: string; highlight?: string; manual?: boolean;
+    marks?: Partial<Record<"title" | "text" | "example", [number, number][]>>;
+    docId?: string; page?: number; chatId?: string; messageIndex?: number }[];
+};
+export type StudyTask = {
+  topic: string; reading: string; documents: string[]; exercises: string[];
+  question?: string; answer?: string; done: boolean;
+};
+export type CourseItem = WorkspaceItem & {
+  name: string; cheatSheet?: CourseSheet; memoryEnabled?: boolean; description?: string; icon?: string;
+  studyPlans?: Partial<Record<"normal" | "exam", string>>;
+  studySchedules?: Partial<Record<"normal" | "exam", StudyTask[]>>;
+};
 export type CourseRecord = WorkspaceItem & {course: string};
 export type DocumentItem = CourseRecord & {
   name: string; type: string; folder?: string; bytes?: number; page?: number;

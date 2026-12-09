@@ -46,6 +46,23 @@ export function purgeItems(db, entries) {
     });
   }
   db.courses = db.courses.filter(item => !courses.has(item.id));
+  for (const course of db.courses) if (course.studySchedules && documents.size) {
+    course.studySchedules = structuredClone(course.studySchedules);
+    for (const tasks of Object.values(course.studySchedules)) {
+      for (const task of tasks) task.documents = task.documents.filter(id => !documents.has(id));
+    }
+  }
+  // A saved excerpt is independent of its source. Drop only links to permanently removed records.
+  for (const course of db.courses) if (course.cheatSheet) {
+    // The SQL diff still references the previous sheet until the purge commits.
+    const cheatSheet = structuredClone(course.cheatSheet);
+    course.cheatSheet = cheatSheet;
+    if (cheatSheet.sources) cheatSheet.sources = cheatSheet.sources.filter(id => !documents.has(id));
+    for (const row of cheatSheet.rows) {
+      if (documents.has(row.docId)) { delete row.docId; delete row.page; }
+      if (chats.has(row.chatId)) { delete row.chatId; delete row.messageIndex; }
+    }
+  }
   db.documents = db.documents.filter(item => !documents.has(item.id));
   db.chats = db.chats.filter(item => !chats.has(item.id));
   for (const item of db.chats) {

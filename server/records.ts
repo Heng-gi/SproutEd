@@ -1,6 +1,7 @@
 import type { AddProjectedRow, ChatItem, ProjectedRow, ProjectedTables, SameCourse, WorkspaceItem, WorkspaceState, WorkspaceTable } from "./workspace-types.ts";
-import { derived, mapById, requireValue, time } from "./values.ts";
+import { derived, mapById, requireValue, time, validKey } from "./values.ts";
 import { seed } from "../src/data.js";
+import { validSheetMarks } from "../src/sheetMarks.js";
 import { validImagePreview } from "../src/imagePreview.js";
 import { importLegacyPractice } from "../src/legacyPractice.js";
 import { projectPractice } from "./practice.ts";
@@ -134,6 +135,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
   const add: AddProjectedRow = (table, row) => { rows[table].set(rowKey(table, row), row); };
   const courses = mapById(s.courses),
     docs = mapById(s.documents),
+    exercises = mapById(s.exercises || []),
     chats = mapById(s.chats),
     marks = mapById(s.highlights),
     concepts = mapById(s.knowledge);
@@ -152,7 +154,50 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
   const folderId = (course: string, name: string) => derived("folder", course, name);
   for (const c of courses.values()) {
     requireValue(typeof c.name === "string" && c.name.trim(), "课程名称不能为空");
+    if (c.studyPlans !== undefined) {
+      requireValue(c.studyPlans && typeof c.studyPlans === "object" && !Array.isArray(c.studyPlans) &&
+        Object.entries(c.studyPlans).every(([mode, text]) => (mode === "normal" || mode === "exam") &&
+          typeof text === "string" && text.trim().length > 0 && text.length <= 16000), "学习计划格式无效");
+    }
+    if (c.studySchedules !== undefined) {
+      const text = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max;
+      const links = (ids: unknown, rows: Map<string, {course: string}>) => Array.isArray(ids) && ids.length <= 24 &&
+        new Set(ids).size === ids.length && ids.every(id => typeof id === "string" && rows.get(id)?.course === c.id);
+      requireValue(c.studySchedules && typeof c.studySchedules === "object" && !Array.isArray(c.studySchedules) &&
+        Object.entries(c.studySchedules).every(([mode, tasks]) =>
+          (mode === "normal" || mode === "exam") && c.studyPlans?.[mode] &&
+          Array.isArray(tasks) && tasks.length > 0 && tasks.length <= 30 && tasks.every(task =>
+            task && Object.keys(task).every(key => ["topic","reading","documents","exercises","question","answer","done"].includes(key)) &&
+            text(task.topic,450) && text(task.reading,800) && typeof task.done === "boolean" &&
+            links(task.documents,docs) && links(task.exercises,exercises) &&
+            ((task.question === undefined && task.answer === undefined) || (text(task.question,1000) && text(task.answer,1600)))
+          )), "学习任务格式或课程引用无效");
+    }
     const activeFolders = [...new Set((s.folderNames?.[c.id] || []).filter((name) => name !== "Uncategorized"))];
+    const sheet = c.cheatSheet;
+    if (sheet != null) {
+      const limited = (s: unknown, n: number) => typeof s === "string" && s.length <= n;
+      requireValue([2,3].includes(sheet.columns) && ["Small","Medium","Large"].includes(sheet.size) &&
+        typeof sheet.highlight === "boolean" && typeof sheet.weakFirst === "boolean" &&
+        Array.isArray(sheet.rows) && sheet.rows.length <= 120 &&
+        (sheet.sources === undefined || Array.isArray(sheet.sources) && sheet.sources.length <= 12), "速查表格式无效");
+      for (const id of sheet.sources || []) same(c.id, docs.get(id), "速查表资料");
+      const ids = new Set<string>();
+      for (const row of sheet.rows) {
+        requireValue(validKey(row?.id) && !ids.has(row.id) && limited(row.title,100) && row.title.trim() &&
+          limited(row.text,4000) && row.text.trim() && (row.manual === undefined || typeof row.manual === "boolean") &&
+          (row.highlight === undefined || limited(row.highlight,120)) && (row.example === undefined || limited(row.example,1200)) &&
+          validSheetMarks(row) && !(row.docId && row.chatId), "速查表条目无效");
+        ids.add(row.id);
+        if (row.docId !== undefined) same(c.id, docs.get(row.docId), "速查表原文");
+        if (row.page !== undefined) requireValue(row.docId && Number.isSafeInteger(row.page) && row.page > 0, "速查表页码无效");
+        if (row.chatId !== undefined) {
+          const chat = chats.get(row.chatId);
+          same(c.id, chat, "速查表对话");
+          requireValue(Number.isInteger(row.messageIndex) && getMessage(chat,row.messageIndex), "速查表消息无效");
+        }
+      }
+    }
     add("courses", {
       course_id: c.id,
       owner_id: user,
@@ -162,7 +207,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
       created_at: stamp(c),
       updated_at: time(c.updatedAt, now),
       ...dates(c),
-      ui_meta: { ...jsonMeta(c, [...batches, "memoryEnabled", "memoryDecisions", "learningNotes", "masteryNotes", "autoExercises"]), summaries: s.summaries?.[c.id] || [], activeFolders },
+      ui_meta: { ...jsonMeta(c, [...batches, "memoryEnabled", "memoryDecisions", "learningNotes", "masteryNotes", "autoExercises", "cheatSheet", "studyPlans", "studySchedules"]), summaries: s.summaries?.[c.id] || [], activeFolders },
     });
     for (const name of new Set(["Uncategorized", ...(s.folderNames?.[c.id] || [])])) {
       requireValue(typeof name === "string" && name.trim(), "文件夹名称不能为空");

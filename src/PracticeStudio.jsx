@@ -1,3 +1,4 @@
+import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useRef, useState} from "react";
 import {ArrowDownRight, ArrowLeft, ChevronRight, FileText, Sparkles, Upload} from "lucide-react";
 import {useLanguage} from "./language";
@@ -141,7 +142,7 @@ export function PracticeStudio({documents, questions, ask, configure, onSave, on
         </a>)}
       </section>}
     </>}
-    {busy && <p role="status">{t("Working…")}</p>}
+    {busy && <WorkStatus>{t("Working…")}</WorkStatus>}
     {error && <p role="alert">{error}</p>}
     {rows.length > 0 && <form className="exercise-import" onSubmit={save}>
       <label>{t("Exercise set name")}<input required maxLength={200} value={setName} onChange={e => setSetName(e.target.value)}/></label>

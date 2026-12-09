@@ -897,3 +897,8 @@ dialog .course-description-input {
     scroll-behavior: auto !important;
   }
 }
+
+.work-status { display:inline-flex; align-items:center; gap:.4em; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.work-status > svg { flex:none; }
+.work-status > [aria-hidden="true"]:last-child { white-space:nowrap; }
+@media (prefers-reduced-motion:reduce) { .work-status .task-spinner { animation:none; } }

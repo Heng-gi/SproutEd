@@ -26,6 +26,9 @@ main {
 
 /* ---------- Sidebar Rail & Expanded Sidebar ---------- */
 .sidebar {
+  --nav-row: clamp(44px, 6.2dvh, 56px);
+  --nav-gap: clamp(4px, .8dvh, 8px);
+  --recent-row: clamp(38px, 5.1dvh, 46px);
   position: relative;
   z-index: 2;
   width: var(--rail);
@@ -82,7 +85,7 @@ main {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--nav-gap);
   align-items: center;
 }
 
@@ -228,7 +231,6 @@ main {
 
 .nav-expanded .sidebar nav {
   align-items: stretch;
-  gap: 3px;
 }
 
 .nav-expanded .sidebar nav button,
@@ -252,6 +254,91 @@ main {
   width: auto;
   margin-block: 6px;
 }
+
+.sidebar > :is(.sidebar-header, .sidebar-bottom),
+.sidebar nav > * {
+  flex-shrink: 0;
+}
+
+.sidebar nav > button,
+.nav-expanded .sidebar nav > button {
+  height: var(--nav-row);
+  min-height: 2.15rem;
+}
+
+/* Without a lower pane the navigation has its own scroll area on short screens. */
+.nav-expanded .sidebar > nav {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.rail-recent {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--panel-height);
+  min-height: 0;
+  min-width: 0;
+}
+
+.rail-recent-items {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.sidebar-sections[data-auto] .rail-recent-items {
+  max-height: calc(3 * var(--recent-row));
+}
+
+.rail-recent > button, .rail-recent-items > button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: var(--recent-row);
+  padding: 0 12px;
+  color: var(--ink-2);
+  border-radius: 11px;
+}
+
+.rail-recent > button:hover, .rail-recent-items > button:hover {
+  color: var(--fg);
+}
+
+.rail-recent > button svg, .rail-recent-items > button svg {
+  color: var(--muted);
+}
+
+.rail-recent > button span, .rail-recent-items > button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .875rem;
+}
+
+.rail-recent .rail-recent-toggle {
+  flex-shrink: 0;
+  justify-content: space-between;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.rail-recent .rail-recent-toggle span {
+  font-size: .8125rem;
+}
+
+.rail-recent-items > button[aria-current="page"] {
+  background: var(--brand-soft);
+}
+
+.rail-recent:has(.reading-tree) .rail-recent-items { max-height: min(40%, calc(3 * var(--recent-row))); }
+.rail-recent > .reading-tree { flex: 1 1 0; }
+.rail-recent > .reading-tree > strong { display: none; }
+.rail-recent:has(> .rail-recent-toggle:nth-of-type(2)) { overflow-y: auto; }
 
 /* Sidebar Vertical Resize Handle */
 .sidebar-resize {
@@ -282,13 +369,13 @@ main {
   user-select: none;
 }
 
-/* Sidebar Sections & Draggable Horizontal Reading Tree Divider */
+/* Navigation with a resizable reading tree or recently opened list. */
 .sidebar-sections {
   display: flex;
   flex-direction: column;
   width: 100%;
-  min-height: 190px;
-  flex: 1 0 0;
+  min-height: 0;
+  flex: 1 1 0;
 }
 
 .sidebar-links {
@@ -328,6 +415,14 @@ main {
   transition: background-color 0.16s var(--ease);
 }
 
+.tree-resize.folded {
+  pointer-events: none;
+}
+
+.tree-resize.folded::after {
+  display: none;
+}
+
 .tree-resize:hover::after,
 .tree-resize:focus-visible::after,
 .tree-resize:active::after {
@@ -348,7 +443,7 @@ main {
 .reading-tree {
   width: 100%;
   min-height: 0;
-  flex: 0 0 var(--tree-height);
+  flex: 0 0 var(--panel-height);
   overflow: auto;
   overscroll-behavior: contain;
   padding: 2px 2px 10px;
@@ -447,25 +542,35 @@ main {
   font-weight: 600;
 }
 
-.sidebar:has(.reading-tree) {
-  gap: 8px;
-  overflow-y: auto;
+@media (max-height: 660px) {
+  .sidebar {
+    --nav-row: 42px;
+    --nav-gap: 4px;
+    padding-block: 10px;
+    gap: 8px;
+  }
+
+  .sidebar-bottom {
+    gap: 2px;
+  }
 }
 
-.sidebar:has(.reading-tree) > :is(.sidebar-header, .sidebar-bottom) {
-  flex-shrink: 0;
+@media (max-height: 550px) {
+  .app:not(.nav-expanded) .sidebar > nav {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
 }
 
-.sidebar:has(.reading-tree) nav {
-  gap: 2px;
-}
+@media (max-height: 380px) {
+  .nav-expanded .sidebar {
+    overflow-y: auto;
+  }
 
-.sidebar:has(.reading-tree) nav button {
-  height: 36px;
-}
-
-.sidebar:has(.reading-tree) .sidebar-bottom {
-  gap: 2px;
+  .sidebar-sections, .nav-expanded .sidebar > nav {
+    min-height: 190px;
+  }
 }
 
 /* ---------- Topbar (Hyperknow airy header bar) ---------- */
@@ -598,13 +703,13 @@ main {
 }
 
 .account-panel {
-  width: min(100%, 400px);
+  width: min(100%, clamp(420px, 35vw, 580px));
   margin: auto;
   padding: 28px 0;
 }
 
 .account-panel h1 {
-  font-size: 1.875rem;
+  font-size: clamp(1.9rem, 2.35vw, 2.65rem);
   font-weight: 700;
   letter-spacing: -0.03em;
   margin: 0 0 8px;
@@ -621,7 +726,7 @@ main {
   gap: 18px;
 }
 
-.account-panel form > label {
+.account-panel form > label:not(.check-label) {
   display: grid;
   gap: 7px;
   font-size: 0.875rem;
@@ -825,6 +930,33 @@ main {
   font-size: 0.875rem;
 }
 
+.account-page { --auth-text: clamp(18px, 1.35vw, 23px); }
+.account-panel .account-subtitle, .account-panel input:not([type="checkbox"]),
+.account-panel form > label:not(.check-label), .account-panel .check-label,
+.account-panel .account-submit, .account-switch-row .link { font-size: var(--auth-text); }
+.account-panel .check-label { display: flex; align-items: center; gap: .55em; }
+.account-panel .check-label input { flex: none; margin: 0; }
+.account-panel .account-hint, .account-showcase-meta span { font-size: max(16px, calc(var(--auth-text) * .86)); }
+.account-showcase-stack { width: min(100%, clamp(440px, 36vw, 640px)); }
+.account-showcase-track {
+  position: relative; z-index: 2; display: flex; overflow-x: auto;
+  scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: 20px;
+  box-shadow: var(--shadow-md); cursor: grab; user-select: none;
+}
+.account-showcase-track::-webkit-scrollbar { display: none; }
+.account-showcase-track:active { cursor: grabbing; }
+.account-showcase-card { box-sizing: border-box; flex: 0 0 100%; min-width: 0; scroll-snap-align: start; box-shadow: none; }
+.account-showcase-quote { font-size: clamp(19px, 1.5vw, 25px); }
+.account-showcase-meta strong { font-size: var(--auth-text); }
+.account-showcase-pills { align-items: center; margin-top: 8px; }
+.account-showcase-pill, .account-showcase-pill.active {
+  display: grid; place-items: center; width: 44px; height: 44px; background: transparent;
+}
+.account-showcase-pill::after { content: ""; width: 60%; height: 5px; background: var(--line-strong); border-radius: 99px; }
+.account-showcase-pill.active::after { width: 86%; background: var(--brand); }
+.tour-playback { min-width: 44px; min-height: 44px; color: var(--muted); }
+.account-page { height: 100%; overflow-y: auto; }
+.account-left { min-width: 0; }
 @media (max-width: 900px) {
   .account-page {
     grid-template-columns: 1fr;
