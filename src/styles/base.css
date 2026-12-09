@@ -898,7 +898,18 @@ dialog .course-description-input {
   }
 }
 
-.work-status { display:inline-flex; align-items:center; gap:.4em; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
-.work-status > svg { flex:none; }
-.work-status > [aria-hidden="true"]:last-child { white-space:nowrap; }
+.work-status { display:inline-flex; align-items:center; gap:.5em; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.work-status > svg { flex:none; color:var(--brand); }
+.work-status-time {
+  white-space:nowrap;
+  display:inline-flex;
+  align-items:center;
+  padding:2px 8px;
+  border-radius:var(--radius-pill);
+  background:var(--surface-2);
+  color:var(--muted);
+  font-size:.76rem;
+  font-weight:500;
+  line-height:1.4;
+}
 @media (prefers-reduced-motion:reduce) { .work-status .task-spinner { animation:none; } }

@@ -2,7 +2,7 @@ import React, {useMemo, useState} from "react";
 import ReactMarkdown from "react-markdown";
 import {BookOpen, Check, ChevronRight, Copy, FileText} from "lucide-react";
 import {useLanguage} from "./language";
-import {markMessage, messageRehype, messageRemark, normalizeMathDelimiters} from "./messageMarkdownPipeline.js";
+import {decorateStudyNote, markMessage, messageRehype, messageRemark, normalizeMathDelimiters} from "./messageMarkdownPipeline.js";
 import {extractInlineCitations} from "./citations.js";
 
 function CodeBlock({node, children}) {
@@ -37,6 +37,7 @@ export function MessageMarkdown({
   onMouseUp,
   onKeyUp,
   preserveLineBreaks,
+  studyStyle,
   citationDocs,
   defaultDocId,
   onOpenSource,
@@ -50,8 +51,14 @@ export function MessageMarkdown({
     return {renderedText: parsed.text, citations: parsed.citations};
   }, [text, citationDocs, defaultDocId, onOpenSource]);
 
-  return <div className="message-body message-markdown" data-line-breaks={preserveLineBreaks || undefined} onMouseUp={onMouseUp} onKeyUp={onKeyUp}>
-    <ReactMarkdown skipHtml remarkPlugins={messageRemark} rehypePlugins={[...messageRehype, [markMessage, {highlights, choicesById, source:renderedText}]]}
+  const rehypePlugins = [
+    ...messageRehype,
+    ...(studyStyle ? [decorateStudyNote] : []),
+    [markMessage, {highlights, choicesById, source:renderedText}],
+  ];
+
+  return <div className={"message-body message-markdown" + (studyStyle ? " study-note-md" : "")} data-line-breaks={preserveLineBreaks || undefined} onMouseUp={onMouseUp} onKeyUp={onKeyUp}>
+    <ReactMarkdown skipHtml remarkPlugins={messageRemark} rehypePlugins={rehypePlugins}
       components={{
         pre:CodeBlock,
         table:({node, ...props}) => <div className="message-table" tabIndex={0} role="region" aria-label={t("Message table")}><table {...props}/></div>,

@@ -122,7 +122,7 @@ export function BackgroundTasks({tasks, notice, dismissNotice, openTask, dismiss
           <GripVertical size={14} aria-hidden="true"/>
         </span>
         <button type="button" onClick={() => { if (!suppressClick.current) choose(notice); }}>
-          <strong>{t(notice.message)}</strong><span>{notice.name}</span>
+          <strong>{t(notice.message, notice.params)}</strong><span>{notice.name}</span>
         </button>
         <button type="button" className="icon-btn" aria-label={t("Dismiss notification")} onClick={dismissNotice}><X size={15}/></button>
       </div>}
@@ -146,7 +146,7 @@ export function BackgroundTasks({tasks, notice, dismissNotice, openTask, dismiss
             <span><strong>{task.name}</strong><small>{t(task.message, task.params)}</small></span>
             {task.unread && <i aria-hidden="true"/>}
           </button>
-          {task.state !== "running" && ["document","scan"].includes(task.kind) &&
+          {task.state !== "running" && ["document","scan","cheatsheet","sprint"].includes(task.kind) &&
             <button type="button" className="icon-btn" aria-label={t("Clear task for {name}", {name:task.name})} onClick={() => dismissTask(task)}><X size={14}/></button>}
         </li>;
       })}</ul>

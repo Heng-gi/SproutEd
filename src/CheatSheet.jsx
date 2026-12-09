@@ -1,13 +1,13 @@
 import {WorkStatus} from "./WorkStatus";
 import React, {useEffect, useRef, useState} from "react";
 import {SheetPrint, useSheetPrintShortcut} from "./SheetPrint.jsx";
-import {ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, Files, Pencil, Plus, Printer, Sparkles, Trash2, Undo2, X} from "lucide-react";
+import {ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, Files, FileText, Pencil, Plus, Printer, Sparkles, Trash2, Undo2, X} from "lucide-react";
 import {PageHeading} from "./PageHeading";
 import {useLanguage} from "./language";
 import {documentContext} from "./studyContext";
 import {uid} from "./uid";
 import {weaknessCandidates} from "./learningMemory";
-import {courseSheet, sampleTopics, extractSheet, generateSheet, replaceGenerated, sheetSources, sheetTopic, sortSheet} from "./sheetContent.js";
+import {courseSheet, sampleTopics, generateSheet, replaceGenerated, sheetSources, sheetTopic, sortSheet} from "./sheetContent.js";
 import {changeMark, editSheetRow} from "./sheetMarks.js";
 import {MarkedText, SheetHighlightMenu} from "./SheetHighlights.jsx";
 import "./styles/cheat-sheet.css";
@@ -43,8 +43,8 @@ function EntryEditor({row, save, cancel, move, remove, index, count}) {
   </form>;
 }
 
-export function CheatSheet({course, docs, chats, state, update, openDoc, openMessage, ask, modelKey, modelReady, settingsLink}) {
-  const {t, display, language} = useLanguage();
+export function CheatSheet({course, docs, chats, state, update, openDoc, openMessage, ask, modelKey, modelReady, settingsLink, bgJob, onStartBg, onCancelBg}) {
+  const {t, display} = useLanguage();
   const sheet = courseSheet(course);
   const samples = course.cheatSheet ? sampleTopics(course) : [];
   const grid = useRef(null);
@@ -81,14 +81,16 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
   const [preview,setPreview] = useState(null);
   const [editing,setEditing] = useState(null);
   const [undo,setUndo] = useState(null);
-  const [busy,setBusy] = useState(false);
-  const [progress,setProgress]=useState("");
-  const [error,setError] = useState("");
-  const [notice,setNotice] = useState("");
-  const request = useRef(null);
-  const resume=useRef({});
   const panel = useRef(null);
-  useEffect(()=>()=>request.current?.abort(),[]);
+  const busy = !!bgJob?.running;
+  const progress = bgJob?.progress || "";
+  const error = bgJob?.error || "";
+  const notice = bgJob?.notice || "";
+  const wasBusy = useRef(busy);
+  useEffect(()=>{
+    if (wasBusy.current && !busy && !error && sheet.rows.length) setPicking(false);
+    wasBusy.current = busy;
+  },[busy, error, sheet.rows.length]);
   useEffect(()=>{
     if (editing || picking && sheet.rows.length) panel.current?.scrollIntoView({block:"nearest"});
   },[editing,picking]);
@@ -114,8 +116,6 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
   function begin(row) {
     setEditing(row);
     setPicking(false);
-    setError("");
-    setNotice("");
   }
   function move(offset) {
     const index = ordered.findIndex(item=>item.id===editing.id);
@@ -139,40 +139,11 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
     patch({rows});
     setUndo(null);
   }
-  async function build(ai) {
-    if (!chosen.length || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setProgress("");
-    setError("");
-    setNotice("");
-    try {
-      const {sources} = sheetSources(chosen);
-      const result = ai ? await generateSheet({sources,topics,language,ask,
-        modelKey,resume:resume.current,signal:controller.signal,
-        onProgress:counts=>setProgress(t(counts.doneFiles ? "Processed {doneFiles} of {totalFiles} documents" : "Preparing {totalFiles} documents…",counts))}) : extractSheet(sources,topics);
-      if (controller.signal.aborted) return;
-      const rows = replaceGenerated(sheet.rows,result);
-      patch({rows,sources:chosen.map(doc=>doc.id)});
-      setPicking(false);
-      setUndo(null);
-      const missing = chosen.filter(doc=>!result.some(row=>row.docId===doc.id));
-      setNotice([
-        missing.length && t("Not covered: {names}",{names:missing.map(doc=>doc.name).join(", ")}),
-        !ai && t("Extracted from the original text without AI.")].filter(Boolean).join(" "));
-    } catch (err) {
-      if (!controller.signal.aborted) {
-        const reason=t(err.name==="TimeoutError" ? "The model request timed out." : err.message,err.values);
-        const hint=ai && resume.current.results?.size ? t("Retry here to continue where you left off.") : "";
-        setError([reason,hint].filter(Boolean).join(" "));
-      }
-    } finally {
-      if (request.current===controller) {
-        request.current=null;
-        setBusy(false);
-      }
-    }
+  const pageLimit = sheet.pageLimit ?? 0;
+  function build() {
+    if (!chosen.length || busy || !modelReady) return;
+    setUndo(null);
+    onStartBg?.(course, chosen, topics, modelKey, pageLimit);
   }
   function sourceLink(row) {
     const doc = docs.find(item=>item.id===row.docId);
@@ -185,7 +156,7 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
   }
   function previewPdf() {
     setPreview({title:display(course,"name"),count:t("{count} topics",{count:ordered.length}),
-      rows:ordered,columns:sheet.columns,size:sheet.size,highlight:sheet.highlight});
+      rows:ordered,columns:sheet.columns,size:sheet.size,highlight:sheet.highlight,pageLimit});
   }
   useSheetPrintShortcut(previewPdf,!preview && ordered.length>0 && !locked);
   if (preview) return <SheetPrint snapshot={preview} onBack={()=>setPreview(null)}/>;
@@ -212,13 +183,13 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
       </div>
     </PageHeading>
     <div className="sheet-controls">
-      <button className="btn" disabled={locked} aria-expanded={picking} onClick={()=>setPicking(!picking)}>
-        <Files size={16}/>{t("Source materials")} · {chosen.length}<ChevronDown size={15}/>
+      <button type="button" className={"btn sheet-scope-btn"+(picking?" is-open":"")} disabled={locked} aria-expanded={picking} onClick={()=>setPicking(!picking)}>
+        <Files size={16}/><span>{t("Source materials")}</span><span className="sheet-scope-count">{chosen.length}</span><ChevronDown size={15} className="sheet-scope-chevron"/>
       </button>
-      <label><input type="checkbox" disabled={locked || course.memoryEnabled===false} checked={weak}
+      <label className="sheet-toggle"><input type="checkbox" disabled={locked || course.memoryEnabled===false} checked={weak}
         onChange={()=>patch({weakFirst:!weak})}/>{t("Mistakes first")}</label>
       {!!samples.length &&
-        <button className="link" disabled={locked} onClick={()=>{patch({rows:[...sheet.rows,...samples]});setPicking(false);setUndo(null);}}>{t("Add sample topics")}</button>}
+        <button type="button" className="link" disabled={locked} onClick={()=>{patch({rows:[...sheet.rows,...samples]});setPicking(false);setUndo(null);}}>{t("Add sample topics")}</button>}
       <div className="sheet-space"/>
       <label>{t("Layout")}<select value={sheet.columns} onChange={event=>patch({columns:Number(event.target.value)})}>
         <option value={2}>{t("Two columns")}</option><option value={3}>{t("Three columns")}</option><option value={4}>{t("Four columns")}</option>
@@ -226,46 +197,88 @@ export function CheatSheet({course, docs, chats, state, update, openDoc, openMes
       <label>{t("Text size")}<select value={sheet.size} onChange={event=>patch({size:event.target.value})}>
         {["Small","Medium","Large"].map(size=><option key={size} value={size}>{t(size)}</option>)}
       </select></label>
-      <label><input type="checkbox" checked={sheet.highlight} onChange={()=>patch({highlight:!sheet.highlight})}/>{t("Highlight key points")}</label>
+      <label>{t("Print pages")}<select value={pageLimit} onChange={event=>patch({pageLimit:Number(event.target.value)})}>
+        <option value={0}>{t("Unlimited (keep text size)")}</option>
+        {[1,2,3,4].map(n=><option key={n} value={n}>{n===1 ? t("Fit 1 page") : t("Fit {n} pages",{n})}</option>)}
+      </select></label>
+      <label className="sheet-toggle"><input type="checkbox" checked={sheet.highlight} onChange={()=>patch({highlight:!sheet.highlight})}/>{t("Highlight key points")}</label>
     </div>
     <div ref={panel} className="sheet-panels">
       {picking && <section className="sheet-pick">
-        {docs.length>0 && <div className="sheet-actions">
-          <button type="button" className="btn" disabled={busy || chosen.length===readable.length}
-            onClick={()=>selectAllSources(true)}>{t("Select all")}</button>
-          <button type="button" className="btn" disabled={busy || !chosen.length}
-            onClick={()=>selectAllSources(false)}>{t("Deselect all")}</button>
-          <span role="status">{t("{count} selected",{count:chosen.length})}</span>
-          {readable.length>1 && <small>{t("Shift-click to select a range.")}</small>}
-        </div>}
-        <div className="sheet-files">
-          {!docs.length && <span>{t("Upload course materials or add an entry manually.")}</span>}
+        <div className="sheet-pick-header">
+          <div className="sheet-pick-title">
+            <Files size={16} aria-hidden="true"/>
+            <strong>{t("Select materials for AI cheat sheet")}</strong>
+            {docs.length > 0 && <span className="sheet-pick-badge" role="status">{chosen.length} / {readable.length}</span>}
+          </div>
+          <div className="sheet-pick-tools">
+            {readable.length > 0 && <>
+              <button type="button" className="link" disabled={busy || chosen.length===readable.length}
+                onClick={()=>selectAllSources(true)}>{t("Select all")}</button>
+              <button type="button" className="link" disabled={busy || !chosen.length}
+                onClick={()=>selectAllSources(false)}>{t("Deselect all")}</button>
+            </>}
+            {sheet.rows.length > 0 && !busy && <button type="button" className="icon-btn" aria-label={t("Close")} onClick={()=>setPicking(false)}><X size={16}/></button>}
+          </div>
+        </div>
+        {docs.length > 0 ? <div className="sheet-files-grid">
           {docs.map(doc=>{
             const available = readableIds.has(doc.id);
             const checked = available && selectedIds.has(doc.id);
-            return <label key={doc.id} onClick={e=>{
-              if (e.shiftKey && e.target.tagName!=="INPUT" && available && !busy) {
-                e.preventDefault();
-                toggleSource(doc.id,!checked,true);
-              }
-            }}><input type="checkbox" checked={checked}
-              disabled={busy || !available}
-              onChange={e=>toggleSource(doc.id,e.target.checked,e.nativeEvent.shiftKey)}/>
-              <span>{doc.name}{!available && " · "+t("Text unavailable")}</span></label>;
+            return <label key={doc.id} title={doc.name}
+              className={"sheet-file-card"+(checked?" is-selected":"")+(!available?" is-disabled":"")}
+              onClick={e=>{
+                if (e.shiftKey && e.target.tagName!=="INPUT" && available && !busy) {
+                  e.preventDefault();
+                  toggleSource(doc.id,!checked,true);
+                }
+              }}>
+              <input type="checkbox" checked={checked} disabled={busy || !available}
+                onChange={e=>toggleSource(doc.id,e.target.checked,e.nativeEvent.shiftKey)}/>
+              <FileText size={16} className="sheet-file-icon" aria-hidden="true"/>
+              <span className="sheet-file-meta">
+                <span className="sheet-file-name">{doc.name}</span>
+                {!available ? <small>{t("Text unavailable")}</small> : doc.pages > 1 ? <small>{doc.pages} {t("pages")}</small> : null}
+              </span>
+            </label>;
           })}
+        </div> : <div className="sheet-pick-empty">{t("Upload course materials or add an entry manually.")}</div>}
+        <div className="sheet-page-choice">
+          <span className="sheet-page-choice-label">{t("Target pages")}</span>
+          <div className="sheet-page-pills" role="group" aria-label={t("Target pages")}>
+            {[0,1,2,3,4].map(n=>(
+              <button key={n} type="button" disabled={busy} aria-pressed={pageLimit===n}
+                className={"sheet-page-pill"+(pageLimit===n?" is-active":"")}
+                onClick={()=>patch({pageLimit:n})}>
+                {n===0 ? t("Unlimited (keep text size)") : n===1 ? t("1 page") : t("{n} pages",{n})}
+              </button>
+            ))}
+          </div>
         </div>
-        {sheet.rows.some(row=>!row.manual) && <p>{t("Updating replaces generated entries and keeps your additions and edits.")}</p>}
-        {course.memoryEnabled===false && <p>{t("Mistakes first is unavailable while course memory is off.")}</p>}
-        <div className="sheet-actions">
-          {busy ? <><WorkStatus>{progress || t("Preparing cheat sheet…")}</WorkStatus>
-            <button className="btn" onClick={()=>request.current?.abort()}><X size={16}/>{t("Cancel")}</button></> : <>
-            <button className="btn" disabled={!chosen.length} onClick={()=>build(false)}>{t("Extract text")}</button>
-            {modelReady ? <button className="btn primary" disabled={!chosen.length} onClick={()=>build(true)}>
-              <Sparkles size={16}/>{t("Generate with AI")}</button> : settingsLink}
-          </>}
+        <div className="sheet-pick-footer">
+          <div className="sheet-pick-hints">
+            {sheet.rows.some(row=>!row.manual) && <span>{t("Updating replaces generated entries and keeps your additions and edits.")}</span>}
+            {readable.length > 1 && <span>{t("Shift-click to select a range.")}</span>}
+            {course.memoryEnabled===false && <span>{t("Mistakes first is unavailable while course memory is off.")}</span>}
+          </div>
+          <div className="sheet-pick-cta">
+            {busy ? <>
+              <WorkStatus startedAt={bgJob?.startedAt}>{progress || t("Preparing cheat sheet…")}</WorkStatus>
+              <button type="button" className="btn" onClick={()=>onCancelBg?.(course.id)}><X size={16}/>{t("Cancel")}</button>
+            </> : modelReady ? (
+              <button type="button" className="btn primary" disabled={!chosen.length} onClick={build}>
+                <Sparkles size={16}/>{t("Generate with AI")}
+              </button>
+            ) : <div className="sheet-model-hint"><span>{t("Connect a chat model to generate a cheat sheet.")}</span>{settingsLink}</div>}
+          </div>
         </div>
+        {busy && <p className="sheet-bg-tip">{t("Generating in the background. You can switch pages freely and will be notified in the lower-right corner when done.")}</p>}
         {error && <p className="sheet-error" role="alert">{error}</p>}
       </section>}
+      {!picking && busy && <div className="studio-wait-bar">
+        <WorkStatus startedAt={bgJob?.startedAt}>{progress || t("Preparing cheat sheet…")}</WorkStatus>
+        <button type="button" className="studio-cancel-btn" onClick={()=>onCancelBg?.(course.id)}>{t("Cancel")}</button>
+      </div>}
       {editing && <EntryEditor row={editing} save={save} cancel={()=>setEditing(null)} move={move} remove={remove}
         index={ordered.findIndex(item=>item.id===editing.id)} count={ordered.length}/>}
       {notice && <p role="status">{notice}</p>}

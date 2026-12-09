@@ -12,8 +12,8 @@ const fonts = [
 ].map(name=>new Uint8Array(readFileSync(new URL("../node_modules/"+name,import.meta.url))));
 const sample = courseSheet({id:"database",name:"Database Systems · Example"});
 
-async function readPages(columns,rows,size=sample.size) {
-  const pdf = await createSheetPdf({...sample,size,columns,rows,title:"数据库系统",count:rows.length+" 个知识点"}, fonts);
+async function readPages(columns,rows,size=sample.size,pageLimit=0) {
+  const pdf = await createSheetPdf({...sample,size,columns,rows,pageLimit,title:"数据库系统",count:rows.length+" 个知识点"}, fonts);
   assert.equal(pdf.type,"application/pdf");
   const task = getDocument({data:new Uint8Array(await pdf.arrayBuffer())});
   try {
@@ -45,13 +45,22 @@ test("PDF preview contains real selectable Chinese and the requested number of c
   }
 });
 
-test("PDF pages retain all topics and the tail of an oversized entry",async()=>{
+test("PDF keeps user text size across multiple pages by default and honors an explicit page limit",async()=>{
   const rows = Array.from({length:120},(_,i)=>sample.rows[i%9]);
-  const pages = await readPages(4,rows);
-  assert.equal(pages.length,1);
-  assert.deepEqual(pages.flat().map(i=>i.str).filter(s=>/^\d{2,3}$/.test(s)),
+  // Default pageLimit=0 paginates naturally at the user's chosen text size without shrinking to 1 page.
+  const natural = await readPages(4,rows,"Medium",0);
+  assert.ok(natural.length > 1);
+  assert.deepEqual(natural.flat().map(i=>i.str).filter(s=>/^\d{2,3}$/.test(s)),
     rows.map((_,i)=>String(i+1).padStart(2,"0")));
-  const long = await readPages(2,[{title:"分页",text:"长段落".repeat(1200)+"最后一行"}],"Large");
+  // Explicit pageLimit=1 still fits within a single page when requested.
+  const onePage = await readPages(4,rows,"Small",1);
+  assert.equal(onePage.length,1);
+  assert.deepEqual(onePage.flat().map(i=>i.str).filter(s=>/^\d{2,3}$/.test(s)),
+    rows.map((_,i)=>String(i+1).padStart(2,"0")));
+  // Explicit pageLimit=2 fits within 2 pages.
+  const twoPages = await readPages(4,rows,"Medium",2);
+  assert.ok(twoPages.length <= 2);
+  const long = await readPages(2,[{title:"分页",text:"长段落".repeat(1200)+"最后一行"}],"Large",1);
   assert.equal(long.length,1);
   assert.ok(long.at(-1).map(i=>i.str).join("").includes("最后一行"));
 });

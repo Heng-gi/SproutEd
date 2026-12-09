@@ -187,3 +187,54 @@ test("repeated slides use their first page citation and separate documents retai
   }});
   assert.deepEqual(rows.map(r=>[r.docId,r.page]),[["A",1],["A",5],["B",1]]);
 });
+
+test("timeout on a multi-excerpt batch auto-splits into smaller halves and prose-wrapped JSON is parsed",async()=>{
+  const sources=[
+    {docId:"A",page:1,text:"Topic one"},
+    {docId:"A",page:2,text:"Topic two"},
+    {docId:"A",page:3,text:"Topic three"},
+    {docId:"A",page:4,text:"Topic four"},
+  ];
+  const batchSizes=[];
+  const rows=await generateSheet({sources,topics:[],language:"zh",signal:new AbortController().signal,ask:async messages=>{
+    const {excerpts}=JSON.parse(messages[1].content);
+    batchSizes.push(excerpts.length);
+    if(excerpts.length>2) {
+      const err=new Error("The model request timed out.");
+      err.name="TimeoutError";
+      throw err;
+    }
+    return "生成结果如下：\n```json\n"+JSON.stringify({items:excerpts.map(s=>[String(s.source),"要点"+s.source,s.text])})+"\n```";
+  }});
+  assert.deepEqual(batchSizes,[4,2,2]);
+  assert.equal(rows.length,4);
+  assert.deepEqual(rows.map(r=>r.page),[1,2,3,4]);
+});
+
+test("parser recovers from raw newlines inside JSON strings, trailing commas, truncated output, and repair retry",async()=>{
+  const sources=[{docId:"A",page:1,text:"SQL"},{docId:"A",page:2,text:"Transactions"}];
+  // 1. Literal newline inside JSON string + trailing comma
+  const withRawNewline = '{"items":[[1,"SQL 查询","• 第一条：WHERE 筛行\n• 易错：HAVING 筛组","HAVING 筛组",],]}';
+  const r1 = await generateSheet({sources,topics:[],language:"zh",signal:new AbortController().signal,ask:async()=>withRawNewline});
+  assert.equal(r1.length,1);
+  assert.match(r1[0].text,/第一条/);
+  assert.equal(r1[0].highlight,"HAVING 筛组");
+
+  // 2. Truncated output mid-second-item salvages the complete first item
+  const truncated = '{"items":[[1,"事务","• ACID 原子性与持久性","原子性"],[2,"截断的标题","• 还没写完';
+  const r2 = await generateSheet({sources,topics:[],language:"zh",signal:new AbortController().signal,ask:async()=>truncated});
+  assert.equal(r2.length,1);
+  assert.equal(r2[0].title,"事务");
+
+  // 3. Malformed first response recovers automatically on repair retry
+  let calls = 0;
+  const r3 = await generateSheet({sources,topics:[],language:"zh",signal:new AbortController().signal,ask:async()=>{
+    calls++;
+    if (calls === 1) return "抱歉，这是纯文本总结。";
+    return JSON.stringify({entries:[{source:2,heading:"隔离级别",points:["• 脏读","• 不可重复读"]}]});
+  }});
+  assert.equal(calls,2);
+  assert.equal(r3.length,1);
+  assert.equal(r3[0].page,2);
+  assert.equal(r3[0].title,"隔离级别");
+});

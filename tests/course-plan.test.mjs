@@ -215,3 +215,63 @@ test("fill only missing practice and reject empty model answers",async()=>{
   await assert.rejects(supplementPractice({...opts,ask:async()=>'{"items":[]}'}),/complete exercise set/);
   assert.deepEqual(await searchDay({task:{searchTerms:"COUNT SQL"},search:async()=>{throw Error("offline");}}),[]);
 });
+
+test("exam sprint generation recovers from prose-wrapped JSON, PDF-spaced Chinese quotes, repair retries, and goal-only sprints",async()=>{
+  const {prepareDay}=await import("../src/sprintMaterials.js");
+  // 1. scheduleBatch recovers on repair turn & tolerates omitted exercises
+  let schedCalls=0;
+  const sched=await generateSchedule({exam:true,units:["SQL","事务"],sources:[{name:"ch1.pdf"}],history:[]},[],async()=>{
+    schedCalls++;
+    if(schedCalls===1) return "好的，这是安排：\n```json\n{\"tasks\":[{\"reading\":\"读 SQL\"}]}\n```";
+    return "已修正：\n```json\n{\"tasks\":[{\"reading\":\"复习 SQL\",\"materials\":[\"1\"],\"question\":\"Q1\",\"answer\":\"A1\"},{\"reading\":\"复习事务\",\"materials\":[1],\"question\":\"Q2\",\"answer\":\"A2\"}]}\n```";
+  },new AbortController().signal);
+  assert.equal(schedCalls,2);
+  assert.equal(sched.length,2);
+  assert.deepEqual(sched[0].materials,[0]);
+  assert.deepEqual(sched[0].exercises,[]);
+
+  // 2. prepareDay matches PDF-extracted CJK text with inserted spaces & fullwidth punctuation
+  let dayCalls=0;
+  const dayRes=await prepareDay({
+    task:{materials:[0],exercises:[],topic:"事务隔离级别",reading:"复习脏读"},
+    sources:[{name:"db.pdf",text:"数 据 库 事 务 的 隔 离 级 别 ， 包 括 读 未 提 交 和 读 已 提 交 。"}],
+    bank:[],web:[],language:"zh",
+    ask:async()=>{
+      dayCalls++;
+      if(dayCalls===1) return "not json at all";
+      return "以下是今天的笔记：\n```json\n"+JSON.stringify({
+        sections:[{heading:"事务隔离",body:"掌握四种隔离级别。",source:"1",quote:"数据库事务的隔离级别,包括读未提交"}],
+        items:[{prompt:"什么是脏读？",answer:"读取了未提交事务修改的数据。",source:1,quote:"读未提交和读已提交",original:false}],
+      })+"\n```";
+    }
+  });
+  assert.equal(dayCalls,2);
+  assert.equal(dayRes.sections.length,1);
+  assert.equal(dayRes.sections[0].source,0);
+  assert.equal(dayRes.items.length,1);
+
+  // 3. prepareDay works cleanly for goal-only sprints with no uploaded readable files
+  const goalOnly=await prepareDay({
+    task:{materials:[],exercises:[],topic:"SQL 连接",reading:"练习 LEFT JOIN"},
+    sources:[],bank:[],web:[],language:"zh",
+    ask:async()=>JSON.stringify({
+      sections:[{heading:"LEFT JOIN 用法",body:"保留左表所有行。"}],
+      items:[{prompt:"写出左连接查询",answer:"SELECT * FROM A LEFT JOIN B ON A.id=B.id"}],
+    })
+  });
+  assert.equal(goalOnly.sections.length,1);
+  assert.equal(goalOnly.sections[0].source,null);
+  assert.equal(goalOnly.items.length,1);
+  assert.equal(goalOnly.items[0].generated,true);
+
+  // 4. formatNoteMarkdown upgrades legacy plain-text study notes into structured Markdown
+  const {formatNoteMarkdown}=await import("../src/sprintMaterials.js");
+  const legacyNote=formatNoteMarkdown({
+    materialCategory:"Study notes",
+    text:"事务隔离级别\n脏读是指读取了未提交的数据。\nlecture1.pdf · 脏读读到了未提交的数据"
+  });
+  assert.match(legacyNote,/^## 事务隔离级别/m);
+  assert.match(legacyNote,/> \*\*原文依据\*\* · `lecture1\.pdf`：脏读读到了未提交的数据/);
+  const existingMd=formatNoteMarkdown({materialCategory:"Study notes",text:"# 第 1 天\n\n## SQL\n\n**SELECT**"});
+  assert.equal(existingMd,"# 第 1 天\n\n## SQL\n\n**SELECT**");
+});

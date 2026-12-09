@@ -76,18 +76,54 @@ function context({name,goal,exam,sources,weak}) {
 }
 
 const badPlan="The model returned an incomplete plan. Please retry.";
-function parse(raw) {
+export function extractJsonObject(raw) {
   const text = typeof raw === "string" ? raw.trim() : "";
-  const fenced = [...text.matchAll(/^`{3}(?:json)?[ \t]*\r?\n([\s\S]*?)^`{3}[ \t]*$/gim)];
-  try {
-    const first=text.indexOf("{"),last=text.lastIndexOf("}");
-    const wrapper=first>=0 && last>first && !text.startsWith("[") && !text.includes("```") && !text.slice(0,first).includes("[");
-    const result = JSON.parse(fenced.length === 1 ? fenced[0][1] : wrapper ? text.slice(first,last+1) : text);
-    if (result && typeof result === "object" && !Array.isArray(result)) return result;
-  } catch {}
+  if (!text) return null;
+  const tryParse = candidate => {
+    try {
+      const value = JSON.parse(candidate);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  };
+  const direct = tryParse(text);
+  if (direct) return direct;
+  const fenced = [...text.matchAll(/`{3}(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n?[ \t]*`{3}/gi)];
+  for (const match of fenced) {
+    const parsed = tryParse(match[1].trim());
+    if (parsed) return parsed;
+  }
+  // Scan for balanced JSON object literals (handles prose wrappers and code blocks inside strings).
+  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+    let depth = 0, inString = false, escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === "\"") inString = false;
+      } else if (ch === "\"") {
+        inString = true;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          const parsed = tryParse(text.slice(start, i + 1));
+          if (parsed) return parsed;
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+function parse(raw) {
+  const result = extractJsonObject(raw);
+  if (result) return result;
   throw new Error("The model returned an incomplete plan: unreadable JSON.");
 }
 const validText=(v,max)=>typeof v==="string" && !!v.trim() && v.length<=max;
+const toInt=n=>Number.isInteger(n) ? n : (typeof n==="string" && /^\d+$/.test(n.trim()) ? Number(n.trim()) : NaN);
 
 function planMessages(args,instruction,request) {
   const {history=[],units,language}=args;
@@ -136,9 +172,10 @@ export async function generatePlan(args,ask,signal) {
 }
 
 function references(indices,list,required=false) {
-  if(!Array.isArray(indices) || (required && !indices.length) || indices.length>24 ||
-      indices.some(n=>!Number.isInteger(n) || n<1 || n>list.length))throw new Error(badPlan);
-  return [...new Set(indices)].map(n=>list[n-1]);
+  if(!Array.isArray(indices) || (required && !indices.length) || indices.length>24) throw new Error(badPlan);
+  const parsed=indices.map(toInt);
+  if(parsed.some(n=>!Number.isInteger(n) || n<1 || n>list.length)) throw new Error(badPlan);
+  return [...new Set(parsed)].map(n=>list[n-1]);
 }
 
 // Resolve references against the exact ordered materials sent to the model, never model-supplied IDs.
@@ -146,7 +183,7 @@ export async function generateSchedule(args,questions,ask,signal,progress) {
   const schedule=[];
   // Keep each response short enough for providers with small output limits.
   for(let start=0;start<args.units.length;start+=5) {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     const batch=args.units.slice(start,start+5);
     const items=await scheduleBatch(args,questions,ask,signal,batch,start);
     schedule.push(...items);
@@ -163,14 +200,45 @@ async function scheduleBatch(args,questions,ask,signal,batch,start) {
     "Give each task a searchTerms string with 2-5 public subject keywords for finding published exercises. Never include personal information, filenames, user text or course identifiers. Assign matching exercises by index or []. Always give a concrete self-test and correct answer from the relevant material. "+
     "The confirmed plan overrides any earlier conflicting goal or duration. Respect agreed constraints. Keep reading, question and answer concise, under 300 characters each.";
   const data={confirmed:true,days:args.exam?args.units.length:undefined,requestedItems:batch,firstItem:start+1,questionBank:bank.map((q,i)=>({index:i+1,prompt:q.prompt.slice(0,240)}))};
-  const {tasks}=parse(await ask(planMessages(args,prompt,data),signal));
-  if (!Array.isArray(tasks)||tasks.length!==batch.length)throw new Error(badPlan);
+  const messages=planMessages(args,prompt,data);
   const indices=args.sources.slice(0,24).map((_,i)=>i);
-  return tasks.map((row,i)=>{
-    if(!validText(row?.reading,800)||!validText(row.question,1000)||!validText(row.answer,1600))throw new Error(badPlan);
-    return {topic:batch[i],reading:row.reading,...(validText(row.searchTerms,120) && {searchTerms:row.searchTerms.trim()}),materials:references(row.materials,indices,indices.length>0),
-      exercises:references(row.exercises,bank).map(q=>q.id),question:row.question,answer:row.answer,done:false};
-  });
+  const maxRepairs=2;
+  for(let attempt=0;attempt<=maxRepairs;attempt++) {
+    signal?.throwIfAborted();
+    const raw=await ask(messages,signal);
+    signal?.throwIfAborted();
+    let feedback="";
+    const parsed=extractJsonObject(raw);
+    const tasks=parsed?.tasks;
+    if(!parsed) {
+      feedback="Return valid JSON only with a top-level {\"tasks\":[...]} object.";
+    } else if(!Array.isArray(tasks) || tasks.length!==batch.length) {
+      feedback="Return exactly "+batch.length+" tasks in the same order as requestedItems.";
+    } else {
+      try {
+        return tasks.map((row,i)=>{
+          const reading=typeof row?.reading==="string" ? row.reading.trim().slice(0,800) : "";
+          const question=typeof row?.question==="string" ? row.question.trim().slice(0,1000) : "";
+          const answer=typeof row?.answer==="string" ? row.answer.trim().slice(0,1600) : "";
+          if(!reading || !question || !answer) throw new Error(badPlan);
+          const mats=references(row.materials ?? (indices.length ? null : []),indices,indices.length>0);
+          const exs=references(row.exercises ?? [],bank).map(q=>q.id);
+          return {topic:batch[i].slice(0,450),reading,...(validText(row.searchTerms,120) && {searchTerms:row.searchTerms.trim()}),
+            materials:mats,exercises:exs,question,answer,done:false};
+        });
+      } catch {
+        feedback="Ensure every task has non-empty reading, question, answer strings, valid 1-based materials indices"+
+          (indices.length?" (at least one material per task)":" ([])")+" and valid 1-based exercises indices (or []).";
+      }
+    }
+    if(attempt<maxRepairs) {
+      messages.push(
+        {role:"assistant",content:typeof raw==="string" ? raw.slice(0,12000) || "(empty response)" : "(empty response)"},
+        {role:"user",content:feedback+" Return JSON only."}
+      );
+    }
+  }
+  throw new Error(badPlan);
 }
 
 export function localSchedule({units,sources},questions,t) {
@@ -185,7 +253,13 @@ export function localSchedule({units,sources},questions,t) {
 }
 
 export function linkSchedule(tasks,sources,records) {
-  return tasks.map(({materials,...task})=>({...task,documents:materials.map(i=>sources[i].id ?? records[i].id)}));
+  return tasks.map(({materials,...task})=>({
+    ...task,
+    topic:String(task.topic||"").trim().slice(0,450),
+    reading:String(task.reading||"").trim().slice(0,800),
+    documents:[...new Set((materials||[]).map(i=>sources[i]?.id ?? records[i]?.id).filter(Boolean))].slice(0,26),
+    exercises:[...new Set((task.exercises||[]).filter(Boolean))].slice(0,26),
+  }));
 }
 
 export async function readPlanFiles(files,read,signal,progress) {

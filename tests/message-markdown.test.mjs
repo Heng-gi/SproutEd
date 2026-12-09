@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import ReactMarkdown from "react-markdown";
 import {renderToStaticMarkup} from "react-dom/server";
-import {markMessage, messageRehype, messageRemark, normalizeMathDelimiters} from "../src/messageMarkdownPipeline.js";
+import {decorateStudyNote, markMessage, messageRehype, messageRemark, normalizeMathDelimiters} from "../src/messageMarkdownPipeline.js";
 
 function render(source, options = {}) {
   return renderToStaticMarkup(React.createElement(ReactMarkdown, {skipHtml:true, remarkPlugins:messageRemark,
@@ -35,4 +35,16 @@ test("legacy anchors on a repeated phrase still mark the correct emphasis and ne
   assert.match(html, /<p>重复。<\/p>/);
   assert.match(html, /<strong><mark[^>]*old[^>]*>重复<\/mark><\/strong>/);
   assert.match(html, /<code><mark[^>]*new[^>]*>索引<\/mark><\/code>/);
+});
+
+test("study note decorator styles yellow takeaways, red warnings, and code identifiers", () => {
+  const source = "## 架构\n\n- 易错：开启分页后，==CR3 中存放的是物理地址==，加载于 0x7c00。";
+  const html = renderToStaticMarkup(React.createElement(ReactMarkdown, {
+    skipHtml:true,
+    remarkPlugins:messageRemark,
+    rehypePlugins:[...messageRehype, decorateStudyNote, [markMessage, {source}]],
+  }, normalizeMathDelimiters(source)));
+  assert.match(html, /<span class="study-warn">易错：<\/span>/);
+  assert.match(html, /<span class="study-hl">CR3 中存放的是物理地址<\/span>/);
+  assert.match(html, /<code class="study-auto-code">0x7c00<\/code>/);
 });

@@ -194,6 +194,7 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
       const limited = (s: unknown, n: number) => typeof s === "string" && s.length <= n;
       requireValue([2,3,4].includes(sheet.columns) && ["Small","Medium","Large"].includes(sheet.size) &&
         typeof sheet.highlight === "boolean" && typeof sheet.weakFirst === "boolean" &&
+        (sheet.pageLimit === undefined || [0,1,2,3,4].includes(sheet.pageLimit)) &&
         Array.isArray(sheet.rows) &&
         (sheet.sources === undefined || Array.isArray(sheet.sources)), "速查表格式无效");
       for (const id of sheet.sources || []) same(c.id, docs.get(id), "速查表资料");

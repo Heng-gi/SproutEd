@@ -132,7 +132,7 @@ import "@fontsource/geist/latin-600.css";
 import { seed, uid } from "./data";
 import {CheatSheet} from "./CheatSheet.jsx";
 import {HomeAsk, useHomeSession} from "./HomeAsk.jsx";
-import {clipping, courseSheet} from "./sheetContent.js";
+import {clipping, courseSheet, generateSheet, replaceGenerated, sheetSources} from "./sheetContent.js";
 import { importLegacyPractice } from "./legacyPractice.js";
 import { HighlightedDocument } from "./HighlightedDocument";
 import { captureTextAnchor, sameAnchor, highlightChoicesById, conversationSubtree } from "./highlights";
@@ -173,8 +173,8 @@ import {
 } from "./studyContext";
 import { useLanguage } from "./language";
 import {api, discardUpload, downloadDocumentPreview, downloadOriginal, foldedHistoryKey, jsonOptions, uploadOriginal} from "./workspaceClient";
-import {categories, linkSchedule, plans, stageFiles} from "./coursePlan";
-import {missingPractice,supplementPractice,searchDay} from "./sprintMaterials";
+import {categories, formatPlan, generateSchedule, linkSchedule, localSchedule, plans, stageFiles} from "./coursePlan";
+import {formatNoteMarkdown, missingPractice, prepareDay, supplementPractice, searchDay} from "./sprintMaterials";
 import {StudySchedule} from "./StudySchedule";
 import {WorkStatus} from "./WorkStatus";
 import brandLogo from "./assets/logo.svg?inline";
@@ -553,15 +553,211 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     setTasks(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => id !== task.id)));
     setTaskNotice(previous => previous?.id === task.id ? null : previous);
   }
+  const sheetJobsRef = useRef(new Map());
+  const sheetResumeRef = useRef(new Map());
+  const [sheetStatus, setSheetStatus] = useState({});
+  const sprintJobsRef = useRef(new Map());
+  const [sprintJob, setSprintJob] = useState(null);
+  const currentViewRef = useRef({route, courseId: c?.id});
+  currentViewRef.current = {route, courseId: c?.id};
+
+  useEffect(() => () => {
+    for (const controller of sheetJobsRef.current.values()) controller.abort();
+    sheetJobsRef.current.clear();
+    for (const controller of sprintJobsRef.current.values()) controller.abort();
+    sprintJobsRef.current.clear();
+  }, []);
+
   function openTask(task) {
     setTasks(previous => previous[task.id] ? {...previous, [task.id]:{...previous[task.id], unread:false}} : previous);
     setTaskNotice(previous => previous?.id === task.id ? null : previous);
-    if (task.kind === "scan") {
+    if (task.kind === "cheatsheet") {
+      if (task.course && activeCourses.some(item => item.id === task.course)) {
+        setCourse(task.course);
+        go("cheatsheet", task.course);
+      }
+    } else if (task.kind === "sprint") {
+      if (task.course && activeCourses.some(item => item.id === task.course)) {
+        switchCourse(task.course);
+      } else {
+        go("home");
+      }
+    } else if (task.kind === "scan") {
       switchCourse(task.course);
       go("practice");
       M({type:"practice-studio", course:task.course, mode:"upload", documentId:task.documentId});
     } else if (task.kind === "document") openDoc(task.documentId, undefined, {resume:false});
     else openExerciseImport(task.course, undefined, task.id);
+  }
+
+  function cancelCheatSheetJob(courseId) {
+    const controller = sheetJobsRef.current.get(courseId);
+    if (controller) {
+      controller.abort();
+      sheetJobsRef.current.delete(courseId);
+    }
+    setSheetStatus(prev => ({...prev, [courseId]: {running:false, progress:"", error:"", notice:""}}));
+    dismissTask({id: "sheet:" + courseId});
+  }
+
+  async function startCheatSheetJob(courseObj, chosenDocs, topics, modelKey, pageLimit = 0) {
+    if (!courseObj || !chosenDocs.length || sheetJobsRef.current.has(courseObj.id)) return;
+    const courseId = courseObj.id;
+    const taskId = "sheet:" + courseId;
+    const taskName = display(courseObj, "name") + " · " + tr("Cheat sheet");
+    const controller = new AbortController();
+    sheetJobsRef.current.set(courseId, controller);
+    const startedAt = Date.now();
+    if (!sheetResumeRef.current.has(courseId)) sheetResumeRef.current.set(courseId, {});
+    const resume = sheetResumeRef.current.get(courseId);
+
+    setSheetStatus(prev => ({...prev, [courseId]: {running:true, progress:tr("Preparing {totalFiles} documents…", {totalFiles:chosenDocs.length}), error:"", notice:"", startedAt}}));
+    updateTask({id:taskId, kind:"cheatsheet", course:courseId, name:taskName, state:"running", unread:false,
+      message:"Preparing {totalFiles} documents…", params:{totalFiles:chosenDocs.length}});
+
+    try {
+      const {sources} = sheetSources(chosenDocs);
+      const result = await generateSheet({
+        sources,
+        topics,
+        language,
+        ask: requestChatModel,
+        modelKey,
+        pageLimit,
+        resume,
+        signal: controller.signal,
+        onBatchProgress: ({doneBatches, totalBatches, doneFiles, totalFiles}) => {
+          const msgKey = doneBatches
+            ? "Processed {doneBatches}/{totalBatches} batches · {doneFiles}/{totalFiles} docs"
+            : "Preparing {totalFiles} documents…";
+          const params = {doneBatches, totalBatches, doneFiles, totalFiles};
+          setSheetStatus(prev => ({...prev, [courseId]: {...prev[courseId], running:true, progress:tr(msgKey, params), startedAt}}));
+          updateTask({id:taskId, kind:"cheatsheet", course:courseId, name:taskName, state:"running", unread:false, message:msgKey, params});
+        },
+      });
+      if (controller.signal.aborted) return;
+      update(state => {
+        const owner = state.courses.find(item => item.id === courseId && !item.trash && !item.archived);
+        if (!owner) return;
+        const current = courseSheet(owner);
+        owner.cheatSheet = {...current, rows:replaceGenerated(current.rows, result), sources:chosenDocs.map(d => d.id)};
+      });
+      const missing = chosenDocs.filter(doc => !result.some(row => row.docId === doc.id));
+      const noticeText = missing.length ? tr("Not covered: {names}", {names: missing.map(d => d.name).join(", ")}) : "";
+      setSheetStatus(prev => ({...prev, [courseId]: {running:false, progress:"", error:"", notice:noticeText}}));
+      updateTask({id:taskId, kind:"cheatsheet", course:courseId, name:taskName, state:"ready", unread:true,
+        message:"Cheat sheet is ready"});
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const reason = tr(err.name === "TimeoutError" ? "The model request timed out." : err.message, err.values);
+      const hint = resume.results?.size ? tr("Retry here to continue where you left off.") : "";
+      const fullError = [reason, hint].filter(Boolean).join(" ");
+      setSheetStatus(prev => ({...prev, [courseId]: {running:false, progress:"", error:fullError, notice:""}}));
+      updateTask({id:taskId, kind:"cheatsheet", course:courseId, name:taskName, state:"error", unread:true,
+        message:"Cheat sheet generation failed"});
+    } finally {
+      if (sheetJobsRef.current.get(courseId) === controller) sheetJobsRef.current.delete(courseId);
+    }
+  }
+
+  function cancelSprintJob(jobId) {
+    const controller = sprintJobsRef.current.get(jobId);
+    if (controller) {
+      controller.abort();
+      sprintJobsRef.current.delete(jobId);
+    }
+    setSprintJob(prev => prev?.id === jobId ? null : prev);
+    dismissTask({id: "sprint:" + jobId});
+  }
+
+  async function startSprintJob({target, preview, mode}) {
+    const jobId = uid();
+    const taskId = "sprint:" + jobId;
+    const taskName = (preview.name?.trim() || tr("Exam plan")) + " · " + tr("Exam plan");
+    const controller = new AbortController();
+    sprintJobsRef.current.set(jobId, controller);
+    const startedAt = Date.now();
+    const report = (message, params) => {
+      setSprintJob(prev => prev?.id === jobId ? {...prev, progress: tr(message, params)} : prev);
+      updateTask({id:taskId, kind:"sprint", course:target || "", name:taskName, state:"running", unread:false, message, params});
+    };
+
+    setSprintJob({id:jobId, name:preview.name.trim(), target, running:true, progress:tr("Preparing daily tasks…"), error:"", startedAt});
+    updateTask({id:taskId, kind:"sprint", course:target || "", name:taskName, state:"running", unread:false, message:"Preparing daily tasks…"});
+    notify("Generating notes and exercises in the background. You will be notified when done.");
+
+    try {
+      const signal = controller.signal;
+      const existingQuestions = target ? (db.exercises || []).filter(q => q.course === target && !q.removedAt && q.prompt) : [];
+      const tasksList = preview.useAI
+        ? await generateSchedule({...preview, language}, existingQuestions, requestChatModel, signal,
+            (done, total) => report("Prepared {done}/{total} tasks", {done, total}))
+        : localSchedule(preview, existingQuestions, tr);
+      const daily = [];
+      if (mode === "exam" && preview.useAI) {
+        for (const [i, task] of tasksList.entries()) {
+          report("Preparing notes and exercises for day {n} of {total}", {n: i + 1, total: tasksList.length});
+          const web = await searchDay({task, search: client ? searchPublicQuestions : undefined, ask: requestChatModel, signal, language});
+          const day = await prepareDay({task, sources: preview.sources, bank: existingQuestions, web, ask: requestChatModel, language, signal});
+          try {
+            day.items.push(...await supplementPractice({
+              topic: task.topic,
+              notes: day.sections.map(s => s.body).join("\n"),
+              existing: [...day.refs, ...day.items],
+              web,
+              ask: requestChatModel,
+              language,
+              signal,
+            }));
+          } catch {
+            signal.throwIfAborted();
+            day.incomplete = true;
+          }
+          daily.push(day);
+        }
+      }
+      signal.throwIfAborted();
+      report("Saving…");
+      const savedCourseId = await saveStudyPlan({
+        target,
+        files: preview.ordered.filter(f => !target || f.storedCourse !== target),
+        daily,
+        mode,
+        planKey: preview.planKey,
+        name: preview.name.trim(),
+        text: formatPlan(preview.units, mode === "exam", tr),
+        goal: mode === "exam" ? tr("{n}-day sprint", {n: preview.units.length}) + " · " + preview.units.join(" / ") : preview.units.join(" / "),
+        tasks: tasksList,
+        sources: preview.sources,
+      }, signal, (done, total) => report("Saved {done}/{total} files", {done, total}), {
+        autoSwitch: currentViewRef.current.route === "home",
+      });
+      setSprintJob(prev => prev?.id === jobId ? null : prev);
+      updateTask({
+        id: taskId,
+        kind: "sprint",
+        course: savedCourseId,
+        name: taskName,
+        state: "ready",
+        unread: true,
+        message: daily.some(day => day.incomplete) ? "Sprint notes saved (some exercises need retry)" : "Sprint notes and exercises are ready",
+      });
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      setSprintJob(prev => prev?.id === jobId ? null : prev);
+      updateTask({
+        id: taskId,
+        kind: "sprint",
+        course: target || "",
+        name: taskName,
+        state: "error",
+        unread: true,
+        message: err.message || "Sprint generation failed",
+        params: err.values,
+      });
+    } finally {
+      if (sprintJobsRef.current.get(jobId) === controller) sprintJobsRef.current.delete(jobId);
+    }
   }
 
   function openExerciseImport(courseId, file, existingId) {
@@ -1562,6 +1758,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       if(practiceRepairs.current.has(key)) return;
       practiceRepairs.current.add(key);
       setRepairing(old=>({...old,[key]:true}));
+      const repairTaskId="retry:"+key;
+      const repairLabel=display(course,"name")+" · "+tr("Day {n}",{n:index+1})+" · "+tr("Practice materials");
+      updateTask({id:repairTaskId,kind:"sprint",course:course.id,name:repairLabel,state:"running",unread:false,message:"Generating exercises…"});
       try {
         const assigned=task.exercises.map(id=>db.exercises.find(q=>q.id===id && !q.removedAt)).filter(Boolean);
         const web=assigned.length<4 ? await searchDay({task,search:client && searchPublicQuestions,ask:requestChatModel,language}) : [];
@@ -1583,13 +1782,17 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           state.exercises.push(...rows);
           target.exercises.push(...rows.map(q=>q.id));
         });
-      } catch(error) {notify(tr(error.message));}
+        updateTask({id:repairTaskId,kind:"sprint",course:course.id,name:repairLabel,state:"ready",unread:true,message:"Daily exercises are ready"});
+      } catch(error) {
+        notify(tr(error.message));
+        updateTask({id:repairTaskId,kind:"sprint",course:course.id,name:repairLabel,state:"error",unread:true,message:error.message});
+      }
       finally {practiceRepairs.current.delete(key);setRepairing(old=>({...old,[key]:false}));}
     }
     return <button className="btn" disabled={repairing[key]} onClick={repair}>
       {tr(repairing[key]?"Generating exercises…":"Generate this day’s exercises")}</button>;
   }
-  async function saveStudyPlan({target,files,daily=[],planKey,mode,name,text,goal,tasks,sources},signal,progress) {
+  async function saveStudyPlan({target,files,daily=[],planKey,mode,name,text,goal,tasks,sources},signal,progress,{autoSwitch=true}={}) {
     const id=target || uid();
     const entries=files.map(({file,group})=>({file,record:{...uploadRecord(file,id,tr(categories[group])),materialCategory:["Syllabus","Course slides","Practice materials"][group]}}));
     const dailyQuestions=[];
@@ -1598,23 +1801,31 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     const allSources=[...sources];
     for(const [i,day] of daily.entries()) {
       const label=tr("Day {n}",{n:i+1});
-      const note=day.sections.map(s=>s.heading+"\n"+s.body+"\n"+s.name+" · "+s.quote).join("\n\n");
+      const topicHeading=prepared[i]?.topic ? `# ${label} · ${prepared[i].topic}\n\n` : "";
+      const note=topicHeading+day.sections.map(s=>[
+        `## ${s.heading}`,
+        s.body,
+        s.name && s.quote ? `> **${tr("Source excerpt")}** · \`${s.name}\`：${s.quote}` : "",
+      ].filter(Boolean).join("\n\n")).join("\n\n---\n\n");
       const basis=day.items.map(q=>({...q,id:uid()}));
       const setId=uid(), setName=label+" · "+tr("Practice materials");
       const rows=basis.map(q=>practiceRow(q,id,setId,setName));
       dailyQuestions.push(...rows);
       const practice=practiceText([...day.refs,...rows]);
-      prepared[i].exercises=[...new Set([...prepared[i].exercises,...basis.map(q=>q.id)])].slice(0,24);
+      prepared[i].exercises=[...new Set([...(prepared[i].exercises||[]),...basis.map(q=>q.id)])].slice(0,24);
       delete prepared[i].question;
       delete prepared[i].answer;
-      const links=day.sections.map(s=>({title:s.heading+" · "+s.name,doc:sources[s.source].id || entries[s.source].record.id}));
+      const links=day.sections.flatMap(s=>{
+        const doc=Number.isInteger(s.source) ? (sources[s.source]?.id || entries[s.source]?.record?.id) : null;
+        return doc ? [{title:s.heading+(s.name ? " · "+s.name : ""),doc}] : [];
+      });
       for(const [kind,content,sourceLinks] of [["Study notes",note,links],["Practice materials",practice,day.web.filter(page=>basis.some(q=>q.url===page.url))]]) {
         if(kind==="Practice materials" && (!practice || day.incomplete)) continue;
         const file=new File([content],label+" · "+tr(kind)+".txt",{type:"text/plain"});
         const record={...uploadRecord(file,id),materialCategory:kind,sourceLinks,text:content,fullTextIndexed:true,
           autoKnowledgePending:false,summaryPending:false,exerciseScan:{state:"reviewed"}};
         entries.push({file,record});
-        prepared[i].materials=[...prepared[i].materials,allSources.length];
+        prepared[i].materials=[...(prepared[i].materials||[]),allSources.length];
         allSources.push({id:record.id});
       }
     }
@@ -1634,7 +1845,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       course.updatedAt=Date.now();
       if(text) {
         const key=mode==="exam" && course.studyPlans?.exam ? (planKey && planKey!=="new" ? planKey : "exam-"+uid()) : mode;
-        course.studyPlans={...course.studyPlans,[key]:text};
+        course.studyPlans={...course.studyPlans,[key]:text.trim().slice(0,16000)};
         course.studySchedules={...course.studySchedules,[key]:linkSchedule(prepared,allSources,records)};
       }
       state.folderNames||={};
@@ -1643,8 +1854,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       state.exercises.push(...dailyQuestions);
     });
     indexUploads(records.slice(0,originalCount),entries.slice(0,originalCount).map(e=>e.file));
-    switchCourse(id);
+    if(autoSwitch) switchCourse(id);
     if(daily.some(day=>day.incomplete)) notify("Notes saved. Finish the missing exercises in the daily plan.");
+    return id;
   }
   async function storeCourseOriginals(files,excerpts,courseId,signal) {
     const entries=files.map((file,i)=>({file,record:{...uploadRecord(file,courseId),...(excerpts[i]?.text && {text:excerpts[i].text}),materialCategory:excerpts[i]?.materialCategory || "Course slides"}}));
@@ -1909,19 +2121,53 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     if (isImageDocument(doc.type) && uploadedFiles[doc.id]) return <div className="paper document-image" style={{width:zoom + "%"}}>
       <ExerciseSource file={uploadedFiles[doc.id]} type={doc.type} name={doc.name}/>
     </div>;
-    if (!isPagedDocument(doc.type) && !isImageDocument(doc.type) && doc.text) return <HighlightedDocument
-        className="paper extracted-paper" highlights={documentMarks} choicesById={highlightChoices}
-        onOpenHighlight={openHighlight} onMouseUp={e => select(e, "doc")}
-        onKeyUp={e => { if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, "doc"); }}
-        style={{fontSize:zoom / 100 + "em"}}>
-        <p>{missingPractice(doc)?tr("Notes are ready. This exercise set is incomplete."):doc.text}</p>
-        {missingPractice(doc) && Object.entries(c?.studySchedules||{}).map(([mode,tasks])=>{
+    if (!isPagedDocument(doc.type) && !isImageDocument(doc.type) && doc.text) {
+      const linkedExercises = doc.materialCategory === "Practice materials" ? documentExercises(c, doc) : [];
+      const isMissing = missingPractice(doc);
+      const renderedNote = isMissing ? tr("Notes are ready. This exercise set is incomplete.") : formatNoteMarkdown(doc, tr("Source excerpt"));
+      const validLinks = (doc.sourceLinks || []).filter(link => link.doc ? docs.some(d => d.id === link.doc) : /^https:\/\//i.test(link.url || ""));
+      return <article className="paper extracted-paper note-paper" style={{fontSize:zoom / 100 + "em"}}>
+        <header className="note-paper-header">
+          <h1>{doc.name.replace(/\.(?:txt|md)$/i, "")}</h1>
+          {doc.materialCategory && <span className="note-paper-badge">{tr(doc.materialCategory)}</span>}
+        </header>
+        {linkedExercises.length > 0 && <div className="reader-practice-banner">
+          <div>
+            <strong>{tr("Interactive practice ready")}</strong>
+            <span>{tr("{count} exercise questions can be answered and graded online.", {count: linkedExercises.length})}</span>
+          </div>
+          <button type="button" className="btn primary" onClick={() => { ST("Practice"); startPractice(linkedExercises); go("practice"); }}>
+            {tr("Start practice")} ({linkedExercises.length}) <I name="ArrowRight" size={16}/>
+          </button>
+        </div>}
+        <MessageMarkdown
+          text={renderedNote}
+          highlights={documentMarks}
+          choicesById={highlightChoices}
+          onOpenHighlight={openHighlight}
+          onMouseUp={e => select(e, "doc")}
+          onKeyUp={e => { if (e.key.startsWith("Arrow") || e.key === "Shift") select(e, "doc"); }}
+          preserveLineBreaks
+          studyStyle
+        />
+        {isMissing && Object.entries(c?.studySchedules||{}).map(([mode,tasks])=>{
           const i=tasks.findIndex(task=>task.documents.includes(doc.id));
           return i>=0 && <React.Fragment key={mode}>{practiceRetry(c,mode,i)}</React.Fragment>;
         })}
-        {doc.sourceLinks?.map((link,i)=>link.doc ? docs.some(d=>d.id===link.doc) && <button className="link" key={i} onClick={()=>openDoc(link.doc)}>{link.title}</button> :
-          /^https:\/\//i.test(link.url) && <a key={i} className="link" href={link.url} target="_blank" rel="noreferrer">{link.title}</a>)}
-      </HighlightedDocument>;
+        {validLinks.length > 0 && <footer className="note-source-links">
+          <span className="note-source-links-label">{tr("Source references")}</span>
+          <div className="note-source-links-list">
+            {validLinks.map((link,i)=>link.doc
+              ? <button type="button" className="note-source-chip" key={i} onClick={()=>openDoc(link.doc)}>
+                  <I name="FileText" size={14}/><span>{link.title}</span><I name="ArrowUpRight" size={13}/>
+                </button>
+              : <a key={i} className="note-source-chip" href={link.url} target="_blank" rel="noreferrer">
+                  <I name="ArrowUpRight" size={14}/><span>{link.title}</span>
+                </a>)}
+          </div>
+        </footer>}
+      </article>;
+    }
     if (!doc.demo) {
       const paged = isPagedDocument(doc.type) || isImageDocument(doc.type);
       const issue = readerIssue[doc.id];
@@ -2068,6 +2314,74 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       </HighlightedDocument>
     );
   }
+  function documentExercises(owner, document) {
+    if (!owner || !document) return [];
+    const active = (db.exercises || []).filter(q => q.course === owner.id && !q.removedAt);
+    const byId = new Map(active.map(q => [q.id, q]));
+    const found = [];
+    const seen = new Set();
+    const push = q => { if (q && !seen.has(q.id)) { seen.add(q.id); found.push(q); } };
+    for (const tasks of Object.values(owner.studySchedules || {})) {
+      for (const task of tasks || []) {
+        if ((task.documents || []).includes(document.id)) {
+          for (const id of task.exercises || []) push(byId.get(id));
+        }
+      }
+    }
+    const baseName = document.name.replace(/\.[^.]+$/, "").trim();
+    for (const q of active) {
+      if (q.sourceDocumentId === document.id || (document.materialCategory === "Practice materials" && q.setName === baseName)) {
+        push(q);
+      }
+    }
+    return found;
+  }
+  function startSelfTest(courseObj, mode, index) {
+    const task = courseObj?.studySchedules?.[mode]?.[index];
+    if (!task?.question?.trim()) return;
+    const prompt = task.question.trim();
+    const active = (db.exercises || []).filter(q => q.course === courseObj.id && !q.removedAt);
+    const existing = active.find(q => q.prompt?.trim() === prompt);
+    if (existing) {
+      setCourse(courseObj.id);
+      ST("Practice");
+      startPractice([existing]);
+      go("practice", courseObj.id);
+      return;
+    }
+    const now = Date.now();
+    const exam = mode.startsWith("exam");
+    const label = tr(exam ? "Day {n}" : "Chapter {n}", {n: index + 1}) + " · " + tr("Self-test");
+    const row = {
+      id: uid(),
+      course: courseObj.id,
+      setId: "schedule-" + mode,
+      setName: tr(plans[exam ? "exam" : mode]) + " · " + tr("Self-test"),
+      title: prompt,
+      prompt,
+      kind: "Written response",
+      explanation: (task.answer || "").trim(),
+      topic: task.topic || label,
+      source: label,
+      sourceType: "generated",
+      provenance: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    update(state => {
+      const owner = state.courses.find(item => item.id === courseObj.id && !item.trash);
+      if (!owner) return;
+      state.exercises.push(row);
+      const targetTask = owner.studySchedules?.[mode]?.[index];
+      if (targetTask) {
+        targetTask.exercises = [...new Set([...(targetTask.exercises || []), row.id])].slice(0, 26);
+      }
+    });
+    setCourse(courseObj.id);
+    ST("Practice");
+    startPractice([row]);
+    go("practice", courseObj.id);
+  }
   function continueLearning(scope) {
     const visible = item => item && !item.trash && !item.archived;
     const rows = (db.recent || []).filter(r => !scope || r.course === scope).flatMap(r => {
@@ -2079,11 +2393,19 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     }).slice(0,scope ? 1 : 3);
     if (!rows.length) return null;
     return <section className="section resume-section"><h2>{tr("Continue learning")}</h2>
-      {rows.map(({owner,document,thread}) => <button className="continue-row" key={thread?.id || document.id}
-        onClick={() => thread ? openChat(thread.id) : openDoc(document.id)}>
-        <FileTypeBadge type={thread ? "CHAT" : document?.type} size={20} />
-        <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),thread && document?.name,document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
-        <span className="resume">{tr("Continue")}<I name="ArrowRight" size={16}/></span></button>)}
+      {rows.map(({owner,document,thread}) => {
+        const linkedExercises = !thread && document?.materialCategory === "Practice materials" ? documentExercises(owner, document) : [];
+        const goPractice = linkedExercises.length > 0;
+        return <button className="continue-row" key={thread?.id || document.id}
+          onClick={() => {
+            if (thread) openChat(thread.id);
+            else if (goPractice) { setCourse(owner.id); ST("Practice"); startPractice(linkedExercises); go("practice", owner.id); }
+            else openDoc(document.id);
+          }}>
+          <FileTypeBadge type={thread ? "CHAT" : document?.type} size={20} />
+          <div><h3>{thread ? display(thread,"title") : document.name}</h3><p>{[display(owner,"name"),thread && document?.name,goPractice ? tr("{count} exercise questions",{count:linkedExercises.length}) : document && tr("Page")+" "+document.page].filter(Boolean).join(" · ")}</p></div>
+          <span className="resume">{tr(goPractice ? "Start practice" : "Continue")}<I name="ArrowRight" size={16}/></span></button>;
+      })}
     </section>;
   }
   function home() {
@@ -2097,7 +2419,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       homeSession.send((turns,signal)=>askModel(turns,signal,null,{context,workspace:true}),liveModel.id,copies);
     }
     return <HomeAsk session={homeSession} submit={submit} save={()=>M({type:"save-home"})}
-      studio={{db,courses:activeCourses,openCourse:switchCourse,storeFiles:storeCourseOriginals,search:client ? searchPublicQuestions : undefined,ask:modelReady?requestChatModel:null,save:saveStudyPlan}}
+      studio={{db,courses:activeCourses,openCourse:switchCourse,storeFiles:storeCourseOriginals,search:client ? searchPublicQuestions : undefined,ask:modelReady?requestChatModel:null,save:saveStudyPlan,sprintJob,startSprintJob,cancelSprintJob}}
       attach={()=>M({type:"attach-documents",home:true})} records={records}
       docs={libraryDocuments} openSource={(id,page)=>openDoc(id,page,{resume:false})}
       modelLink={modelReady ? modelSettingsLink(liveModel.label) : blockedComposer!=="home" && modelSettingsLink()}
@@ -2170,8 +2492,12 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           <IB name="Pencil" label={tr("Edit course description")} onClick={() => M({type:"course-description", id:c.id})} />
         </div>
         {Object.entries(c.studySchedules||{}).map(([mode,tasks])=>
-          <StudySchedule key={c.id+mode} mode={mode} plan={c.studyPlans[mode]} tasks={tasks} docs={docs} questions={questions} retry={index=>mode.startsWith("exam") && practiceRetry(c,mode,index)}
-            openDoc={openDoc} practice={list=>{ST("Practice");startPractice(list);go("practice");}}
+          <StudySchedule key={c.id+mode} mode={mode} tasks={tasks} docs={docs} questions={questions}
+            practiceHistory={db.practice.filter(p=>p.course===c.id)}
+            retry={index=>mode.startsWith("exam") && practiceRetry(c,mode,index)}
+            openDoc={openDoc}
+            practice={list=>{ST("Practice");startPractice(list);go("practice");}}
+            practiceSelfTest={(task,index)=>startSelfTest(c,mode,index)}
             toggle={index=>update(s=>{
               const task=s.courses.find(item=>item.id===c.id)?.studySchedules?.[mode]?.[index];
               if(task)task.done=!task.done;
@@ -3209,7 +3535,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       openDoc={openDoc} openMessage={(thread,index)=>{
         openChat(thread.id,thread);
         if (index != null) setJump("message-"+thread.id+"-"+index);
-      }} ask={requestChatModel} modelKey={JSON.stringify([chatConnection?.id,chatConnection?.baseUrl,liveModel?.modelName])} modelReady={modelReady} settingsLink={modelSettingsLink()}/>;
+      }} ask={requestChatModel} modelKey={JSON.stringify([chatConnection?.id,chatConnection?.baseUrl,liveModel?.modelName])} modelReady={modelReady} settingsLink={modelSettingsLink()}
+      bgJob={sheetStatus[c.id]} onStartBg={startCheatSheetJob} onCancelBg={cancelCheatSheetJob}/>;
   }
   function summaryPage() {
     const pending = docs.filter(doc => doc.summaryPending);

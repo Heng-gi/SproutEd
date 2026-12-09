@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from "react";
-import {ArrowLeft, ArrowRight, ArrowUpRight, Check, Paperclip, Plus, Presentation, X, Zap} from "lucide-react";
+import {ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Calendar, Check, FolderPlus, Minus, Paperclip, Plus, Presentation, Sparkles, X, Zap} from "lucide-react";
 import {useLanguage} from "./language";
 import {documentFileTypes, supportedDocument} from "./studyContext";
 import {readLearningDocument} from "./exerciseFiles";
@@ -8,7 +8,7 @@ import {MessageMarkdown} from "./MessageMarkdown";
 import {prepareDay,supplementPractice,searchDay} from "./sprintMaterials";
 import {categories, exampleMaterials, generatePlan, generateSchedule, formatPlan, localUnits, localSchedule, sprintDays, planContext, plans, readPlanFiles} from "./coursePlan";
 
-const emptyBuilder=()=>({mode:"normal",days:3,resume:null,normal:"",exam:"",files:[],target:"",preview:null,example:false});
+const emptyBuilder=()=>({mode:"normal",days:3,resume:null,normal:"",description:"",exam:"",files:[],target:"",preview:null,example:false});
 export function useCourseBuilder() {
   const [state,set]=useState(emptyBuilder);
   const [tab,setTab]=useState("build");
@@ -16,12 +16,13 @@ export function useCourseBuilder() {
 }
 
 const details=["Class schedule","Slides and readings","Assignments and exams"];
-export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,openCourse,modelLink}) {
+export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,openCourse,modelLink,sprintJob,startSprintJob,cancelSprintJob}) {
   const {t,language,display}=useLanguage();
   const {state,change}=builder;
   const {mode,files,target,preview,example}=state;
   const exam=mode==="exam", goal=state[mode];
   const course=courses.find(c=>c.id===target);
+  const courseDocs=course ? db.documents.filter(d=>d.course===course.id && !d.archived && !d.trash) : [];
   const [error,setError]=useState("");
   const [busy,setBusy]=useState("");
   const job=useRef(null);
@@ -83,10 +84,19 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
     !resume.preview.sources.some(missingSource);
   function build(useAI) {
     if(!exam) {
-      if(!files.length && target) {openCourse(target);return;}
-      if(!target && !goal.trim()) {setError(t("Enter a course name."));return;}
+      if(target) {
+        if(!course) {setError(t("This course is no longer available."));return;}
+        const unsaved=files.filter(f=>f.storedCourse!==target);
+        if(!unsaved.length) {openCourse(target);return;}
+        run("Saving…",async signal=>{
+          await save({target,files:unsaved,mode,name:course.name,goal:"",sources:[],tasks:[]},signal,progress);
+          builder.reset();
+        });
+        return;
+      }
+      if(!goal.trim()) {setError(t("Enter a course name."));return;}
       run("Saving…",async signal=>{
-        await save({target,files:files.filter(f=>!target || f.storedCourse!==target),mode,name:course?.name || goal.trim(),goal:"",sources:[],tasks:[]},signal,progress);
+        await save({target:"",files,mode,name:goal.trim(),goal:(state.description||"").trim(),sources:[],tasks:[]},signal,progress);
         builder.reset();
       });
       return;
@@ -146,6 +156,11 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
     if(preview.sources.some(missingSource)) {
       return setError(t("Course materials have changed. Go back and start a new plan."));
     }
+    if(exam && preview.useAI && startSprintJob) {
+      startSprintJob({target,preview,mode});
+      builder.reset();
+      return;
+    }
     run(exam?"Preparing daily tasks…":"Preparing chapter tasks…",async signal=>{
       const questions=target?(db.exercises||[]).filter(q=>q.course===target&&!q.removedAt&&q.prompt):[];
       const tasks=preview.useAI ? await generateSchedule({...preview,language},questions,ask,signal,
@@ -172,9 +187,9 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
       builder.reset();
     });
   }
-  const waiting=busy && <div className="studio-hint">
+  const waiting=busy && <div className="studio-wait-bar">
     <WorkStatus>{t(busy)}</WorkStatus>
-    <button type="button" onClick={()=>job.current?.abort()}>{t("Cancel")}</button>
+    <button type="button" className="studio-cancel-btn" onClick={()=>job.current?.abort()}>{t("Cancel")}</button>
   </div>;
   if(preview) {
     const latest=preview.history.findLastIndex(turn=>turn.units);
@@ -184,7 +199,8 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
         <button type="button" className="link" disabled={!!busy} onClick={()=>{
           setError("");setEditing(false);change({preview:null,days:preview.days,resume:{...state,days:preview.days}});
         }}><ArrowLeft size={16}/>{t("Back")}</button>
-        <h2>{t(plans[mode])}{exam && " · "+(preview.days===1?t("1 day"):t("{n} days",{n:preview.days}))}</h2>
+        <h2>{t(plans[mode])}</h2>
+        {exam && <span className="plan-days-badge"><Calendar size={14}/>{preview.days===1?t("1 day"):t("{n} days",{n:preview.days})}</span>}
         <input aria-label={t("Course name")} placeholder={t("Course name")} maxLength={100} value={preview.name}
           disabled={!!target||!!busy} onChange={e=>edit({name:e.target.value})}/>
       </div>
@@ -210,7 +226,7 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
         {busy && preview.draft.trim() && <div className="quick-message user">{preview.draft}</div>}
       </div>
       {target && exam && Object.keys(course?.studySchedules||{}).some(k=>k.startsWith("exam")) &&
-        <label>{t("Save sprint as")} <select disabled={!!busy} value={preview.planKey||"new"} onChange={e=>edit({planKey:e.target.value})}>
+        <label className="plan-save-mode">{t("Save sprint as")} <select disabled={!!busy} value={preview.planKey||"new"} onChange={e=>edit({planKey:e.target.value})}>
           <option value="new">{t("Add another sprint")}</option>
           {Object.keys(course.studySchedules).filter(k=>k.startsWith("exam")).map(k=><option key={k} value={k}>
             {t("Replace plan only")} · {course.studySchedules[k][0]?.topic}</option>)}
@@ -235,10 +251,39 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
     </section>;
   }
 
+  const storedFilesForTarget=target ? files.filter(f=>f.storedCourse===target).length : 0;
+
   return <>
+    {sprintJob?.running && <div className="studio-wait-bar studio-bg-sprint">
+      <WorkStatus startedAt={sprintJob.startedAt}>
+        {sprintJob.name} · {sprintJob.progress || t("Preparing daily tasks…")}
+      </WorkStatus>
+      <button type="button" className="studio-cancel-btn" onClick={()=>cancelSprintJob?.(sprintJob.id)}>{t("Cancel")}</button>
+    </div>}
     {exam && resume && !resume.preview.sources.some(missingSource) && (!unchanged || !!ask!==resume.preview.useAI) && <div className="studio-hint plan-resume"><button type="button" disabled={!!busy}
       onClick={()=>{setError("");change(state.resume);}}>{t("Resume plan discussion")} · {state.resume.preview.name}<ArrowRight size={16}/></button></div>}
     <div className="studio-composer">
+      <div className="studio-topbar">
+        <div className="studio-mode-switch" role="group" aria-label={t("Study mode")}>
+          <button type="button" disabled={!!busy} aria-pressed={!exam} onClick={()=>{setError("");change({mode:"normal"});}}>
+            <Presentation size={16}/>{t("Regular classes")}
+          </button>
+          <button type="button" disabled={!!busy} aria-pressed={exam} onClick={()=>{setError("");change({mode:"exam"});}}>
+            <Zap size={16}/>{t("Exam sprint")}
+          </button>
+        </div>
+        <div className="studio-dest-wrap">
+          <span className="studio-dest-icon" aria-hidden="true">
+            {target ? <BookOpen size={15}/> : <FolderPlus size={15}/>}
+          </span>
+          {courses.length > 0 ? <select className="studio-dest-select" aria-label={t("Save destination")} disabled={!!busy} value={target}
+            onChange={e=>{change({target:e.target.value,...(example?{files:[],example:false}:{})});setError("");}}>
+            <option value="">{t("New course")}</option>
+            {courses.map(c=><option value={c.id} key={c.id}>{display(c,"name")}</option>)}
+          </select> : <span className="studio-dest-static">{t("New course")}</span>}
+        </div>
+      </div>
+
       <div className="studio-materials">
         {categories.map((label,i)=>{
           const count=files.filter(e=>e.group===i).length;
@@ -253,38 +298,103 @@ export function CourseBuilder({builder,db,courses,ask,save,search,storeFiles,ope
           </div>;
         })}
       </div>
-      <div className="ask-box">
-        {!!files.length && <div className="studio-files">{files.map(({file,group},i)=>
-          <button key={group+":"+i} type="button" title={file.name} aria-label={t("Remove {name}",{name:file.name})} disabled={!!busy}
-            onClick={()=>change({files:files.filter((_,j)=>j!==i),example:false})}>
-            <Paperclip size={14}/><span>{file.name}</span><X size={15}/></button>)}</div>}
-        <textarea rows={3} maxLength={2000} value={!exam && target ? display(course || {},"name") || "" : goal} readOnly={!exam && !!target} aria-label={t(exam?"Learning goal":"Course name")} disabled={!!busy}
-          placeholder={t(exam?"My exam is in 3 days. Focus on SQL, normalization and transactions.":"Course name")}
-          onChange={e=>{setError("");const next=e.target.value;change({[mode]:next,...(exam && sprintDays(next,null)!==sprintDays(goal,null)?{days:sprintDays(next,state.days)}:{})});}}/>
-        <div className="studio-buttons">
-          <button type="button" disabled={!!busy} aria-pressed={!exam} onClick={()=>change({mode:"normal"})}><Presentation size={17}/>{t("Regular classes")}</button>
-          <button type="button" disabled={!!busy} aria-pressed={exam} onClick={()=>change({mode:"exam"})}><Zap size={17}/>{t("Exam sprint")}</button>
-          {exam && <select className="plan-days" aria-label={t("Sprint length")} disabled={!!busy} value={state.days}
-            onChange={e=>change({days:Number(e.target.value)})}>
-            {Array.from({length:30},(_,i)=><option key={i} value={i+1}>{i?t("{n} days",{n:i+1}):t("1 day")}</option>)}
-          </select>}
-          <button type="button" className="btn primary" disabled={!!busy} onClick={()=>build(!!ask)}>
-            {t(!exam ? (target?"Open course":"New course") : unchanged && !!ask===resume.preview.useAI?"Resume plan discussion":ask?"Discuss plan":exam?"Preview plan":"Preview course")}<ArrowRight size={17}/></button>
+
+      {!exam ? (
+        <div className="studio-panel studio-normal-panel">
+          {!!files.length && <div className="studio-files">{files.map(({file,group},i)=>
+            <button key={group+":"+i} type="button" title={file.name} aria-label={t("Remove {name}",{name:file.name})} disabled={!!busy}
+              onClick={()=>change({files:files.filter((_,j)=>j!==i),example:false})}>
+              <Paperclip size={14}/><span>{file.name}</span><X size={15}/></button>)}</div>}
+          {target && course ? (
+            <div className="studio-target-card">
+              <div className="studio-target-info">
+                <div className="studio-target-title">
+                  <span className="studio-target-badge"><BookOpen size={16}/></span>
+                  <div>
+                    <strong>{display(course,"name")}</strong>
+                    <span className="studio-target-meta">
+                      {t("{count} documents",{count:courseDocs.length})}
+                      {display(course,"description") ? " · " + display(course,"description") : ""}
+                    </span>
+                  </div>
+                </div>
+                <p className="studio-target-note">
+                  {storedFilesForTarget > 0
+                    ? t("Added {count} new files to this course. Upload more above or open the course now.",{count:storedFilesForTarget})
+                    : t("Upload materials above to add them directly to this course, or open the course to continue studying.")}
+                </p>
+              </div>
+              <div className="studio-target-actions">
+                <button type="button" className="btn" disabled={!!busy} onClick={()=>{setError("");change({target:"",files:example?[]:files.filter(f=>!f.storedCourse),example:false});}}>
+                  <FolderPlus size={15}/>{t("Switch to new course")}
+                </button>
+                <button type="button" className="btn primary" disabled={!!busy} onClick={()=>build(false)}>
+                  {t("Open course")}<ArrowRight size={17}/>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form className="studio-course-form" onSubmit={e=>{e.preventDefault();build(false);}}>
+              <div className="studio-form-grid">
+                <label className="studio-field">
+                  <span>{t("Course name")}</span>
+                  <input type="text" maxLength={100} value={goal} disabled={!!busy}
+                    placeholder={t("e.g. Database Systems, Operating Systems…")}
+                    onChange={e=>{setError("");change({normal:e.target.value});}}/>
+                </label>
+                <label className="studio-field">
+                  <span>{t("Course description")} <small>({t("Optional")})</small></span>
+                  <input type="text" maxLength={160} value={state.description || ""} disabled={!!busy}
+                    placeholder={t("Describe this course in one sentence")}
+                    onChange={e=>{setError("");change({description:e.target.value});}}/>
+                </label>
+              </div>
+              <div className="studio-form-footer">
+                <small>{t("Materials uploaded above will be organized into this course automatically.")}</small>
+                <button type="submit" className="btn primary" disabled={!!busy || !goal.trim()}>
+                  {t("Create course")}<ArrowRight size={17}/>
+                </button>
+              </div>
+            </form>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="ask-box studio-exam-box">
+          {target && course && <div className="studio-exam-context">
+            <BookOpen size={14}/>
+            <span>{t("Planning sprint for {name}",{name:display(course,"name")})} · {t("{count} existing materials included",{count:courseDocs.length})}</span>
+          </div>}
+          {!!files.length && <div className="studio-files">{files.map(({file,group},i)=>
+            <button key={group+":"+i} type="button" title={file.name} aria-label={t("Remove {name}",{name:file.name})} disabled={!!busy}
+              onClick={()=>change({files:files.filter((_,j)=>j!==i),example:false})}>
+              <Paperclip size={14}/><span>{file.name}</span><X size={15}/></button>)}</div>}
+          <textarea rows={3} maxLength={2000} value={goal} aria-label={t("Learning goal")} disabled={!!busy}
+            placeholder={t("My exam is in 3 days. Focus on SQL, normalization and transactions.")}
+            onChange={e=>{setError("");const next=e.target.value;change({exam:next,...(sprintDays(next,null)!==sprintDays(goal,null)?{days:sprintDays(next,state.days)}:{})});}}/>
+          <div className="studio-buttons studio-exam-footer">
+            <div className="sprint-days-picker" role="group" aria-label={t("Sprint length")}>
+              <Calendar size={15} className="sprint-days-icon" aria-hidden="true"/>
+              <button type="button" className="sprint-days-step" aria-label={t("Fewer days")} disabled={!!busy || state.days<=1}
+                onClick={()=>change({days:Math.max(1,state.days-1)})}><Minus size={13}/></button>
+              <select className="sprint-days-select" aria-label={t("Sprint length")} disabled={!!busy} value={state.days}
+                onChange={e=>change({days:Number(e.target.value)})}>
+                {Array.from({length:30},(_,i)=><option key={i} value={i+1}>{i?t("{n} days",{n:i+1}):t("1 day")}</option>)}
+              </select>
+              <button type="button" className="sprint-days-step" aria-label={t("More days")} disabled={!!busy || state.days>=30}
+                onClick={()=>change({days:Math.min(30,state.days+1)})}><Plus size={13}/></button>
+            </div>
+            {!busy && !goal && <button type="button" className="studio-example-btn" onClick={fillExample}>
+              <Sparkles size={14}/>{t(files.length||target?"Use an example goal":"Try the database example")}<ArrowUpRight size={14}/>
+            </button>}
+            {!ask && !busy && modelLink}
+            <button type="button" className="btn primary" disabled={!!busy} onClick={()=>build(!!ask)}>
+              {t(unchanged && !!ask===resume.preview.useAI?"Resume plan discussion":ask?"Discuss plan":"Preview plan")}<ArrowRight size={17}/>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
     {waiting}
     {error && <div className="studio-warning" role="alert">{error} {ask && modelLink}</div>}
-    <div className="studio-hint">
-      {!!courses.length && <select aria-label={t("Save destination")} disabled={!!busy} value={target}
-        onChange={e=>{change({target:e.target.value,...(example?{files:[],example:false}:{})});setError("");}}>
-        <option value="">{t("New course")}</option>
-        {courses.map(c=><option value={c.id} key={c.id}>{display(c,"name")}</option>)}
-      </select>}
-      {exam && !busy && !goal && <button onClick={fillExample}>
-        {t(files.length||target?"Use an example goal":"Try the database example")}<ArrowUpRight size={15}/></button>}
-      {exam && !ask && !busy && modelLink}
-      {exam && ask && !busy && <button onClick={()=>build(false)}>{t("Use local outline")}</button>}
-    </div>
   </>;
 }

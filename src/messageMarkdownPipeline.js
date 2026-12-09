@@ -107,6 +107,44 @@ export function markMessage({highlights = [], choicesById, source = ""} = {}) {
   };
 }
 
+const STUDY_INLINE_RE = /(==[^=\n]{2,120}==|(?:易错|注意|关键限制|核心坑点|易混|区分|禁忌|陷阱|重要|Caution|Warning|Trap|Note)[：:]|\b(?:SELECT|FROM|WHERE|HAVING|GROUP BY|ORDER BY|LEFT JOIN|RIGHT JOIN|INNER JOIN|OUTER JOIN|NOT IN|NOT EXISTS|UNION ALL|IS NULL|IS NOT NULL|CREATE TABLE|INSERT INTO|UPDATE|DELETE FROM|CHECK|GRANT|ACID|WAL|UNDO|REDO|BCNF|1NF|2NF|3NF|CR[0-4](?:\.[A-Z]+)?|PDE|PTE|PGD|PDPT|GDT|LDT|TSS|IDT|PAE|PSE|IRQ|E820|BIOS|COW|SLUB|SLAB|DMA|VMALLOC|PKMAP|FIXADDR|RCU)\b|0x[0-9a-fA-F]+|\[\d+:\d+\]|__[A-Z][A-Z0-9_]+|[a-zA-Z_][a-zA-Z0-9_]*\(\)|[a-z][a-z0-9]*_[a-z0-9_]+)/g;
+
+export function decorateStudyNote() {
+  return tree => {
+    function walk(node, skip = false) {
+      if (!node?.children) return;
+      const locked = skip || ["code", "pre", "math", "a", "mark", "h1", "h2", "h3", "h4"].includes(node.tagName);
+      node.children = node.children.flatMap(child => {
+        if (child.type !== "text") {
+          walk(child, locked);
+          return [child];
+        }
+        if (locked) return [child];
+        const text = child.value;
+        STUDY_INLINE_RE.lastIndex = 0;
+        let match, last = 0;
+        const out = [];
+        while ((match = STUDY_INLINE_RE.exec(text))) {
+          const token = match[0];
+          if (match.index > last) out.push({type:"text", value:text.slice(last, match.index)});
+          if (token.startsWith("==") && token.endsWith("==")) {
+            out.push({type:"element", tagName:"span", properties:{className:["study-hl"]}, children:[{type:"text", value:token.slice(2, -2)}]});
+          } else if (/[：:]$/.test(token)) {
+            out.push({type:"element", tagName:"span", properties:{className:["study-warn"]}, children:[{type:"text", value:token}]});
+          } else {
+            out.push({type:"element", tagName:"code", properties:{className:["study-auto-code"]}, children:[{type:"text", value:token}]});
+          }
+          last = match.index + token.length;
+        }
+        if (!out.length) return [child];
+        if (last < text.length) out.push({type:"text", value:text.slice(last)});
+        return out;
+      });
+    }
+    walk(tree, false);
+  };
+}
+
 export const messageRehype = [
   [rehypeKatex, {output:"mathml", trust:false}],
   [rehypeHighlight, {ignoreMissing:true}],

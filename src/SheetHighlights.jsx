@@ -4,25 +4,47 @@ import {Eraser,Highlighter} from "lucide-react";
 import {useLanguage} from "./language";
 import {workspaceZoom} from "./theme";
 import {marksOf} from "./sheetMarks.js";
+import {semanticSpans} from "./sheetSemantics.js";
+
+function renderSemanticSlice(slice, offset, spans) {
+  if (!spans.length) return slice;
+  const end = offset + slice.length;
+  const parts = [];
+  let pos = offset;
+  for (const span of spans) {
+    if (span.end <= pos) continue;
+    if (span.start >= end) break;
+    const s = Math.max(pos, span.start);
+    const e = Math.min(end, span.end);
+    if (s > pos) parts.push(slice.slice(pos - offset, s - offset));
+    parts.push(<span key={s} className={"sem-" + span.kind}>{slice.slice(s - offset, e - offset)}</span>);
+    pos = e;
+  }
+  if (pos < end) parts.push(slice.slice(pos - offset));
+  return parts.length === 1 ? parts[0] : parts;
+}
 
 export function MarkedText({row,field,show,interactive,onErase}) {
   const {t}=useLanguage();
   const text=row[field];
-  const ranges=show && marksOf(row)[field];
-  if (!ranges?.length) return text;
+  const ranges=show ? marksOf(row)[field] : null;
+  const spans=semanticSpans(text,field);
+  if (!ranges?.length) return renderSemanticSlice(text,0,spans);
   const pieces=[];
   let from=0;
   for (const [start,end] of ranges) {
     const erase=()=>{
       if (window.getSelection()?.isCollapsed) onErase([{id:row.id,field,start,end}],true);
     };
-    pieces.push(text.slice(from,start), <mark key={start} {...(interactive && {
+    if (start > from) pieces.push(<React.Fragment key={"t"+from}>{renderSemanticSlice(text.slice(from,start),from,spans)}</React.Fragment>);
+    pieces.push(<mark key={"m"+start} {...(interactive && {
       role:"button",tabIndex:0,title:t("Remove highlight"),onClick:erase,
       onKeyDown:e=>{if (e.key==="Enter" || e.key===" ") {e.preventDefault(); erase();}}
-    })}>{text.slice(start,end)}</mark>);
+    })}>{renderSemanticSlice(text.slice(start,end),start,spans)}</mark>);
     from=end;
   }
-  return <>{pieces}{text.slice(from)}</>;
+  if (from < text.length) pieces.push(<React.Fragment key={"t"+from}>{renderSemanticSlice(text.slice(from),from,spans)}</React.Fragment>);
+  return <>{pieces}</>;
 }
 
 function selectionParts(grid,range) {

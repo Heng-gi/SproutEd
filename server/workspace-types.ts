@@ -20,6 +20,7 @@ export type WorkspaceItem = {
 };
 export type CourseSheet = {
   columns: 2 | 3 | 4; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
+  pageLimit?: 0 | 1 | 2 | 3 | 4;
   sources?: string[];
   rows: { id: string; title: string; text: string; example?: string; highlight?: string; manual?: boolean;
     marks?: Partial<Record<"title" | "text" | "example", [number, number][]>>;
