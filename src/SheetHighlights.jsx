@@ -60,10 +60,10 @@ function selectionParts(grid,range) {
     const prefix=document.createRange();
     prefix.selectNodeContents(el);
     prefix.setEnd(selected.startContainer,selected.startOffset);
-    const start=prefix.toString().length + raw.length-raw.trimStart().length;
+    const start=Number(el.dataset.sheetOffset || 0) + prefix.toString().length + raw.length-raw.trimStart().length;
     const end=start+raw.trim().length;
-    const marked=Array.from(el.querySelectorAll("mark")).some(mark=>selected.intersectsNode(mark));
-    parts.push({id:el.closest("article").dataset.row,field:el.dataset.sheetField,start,end,marked});
+    const marked=Array.from(el.querySelectorAll("[data-sheet-mark],mark")).some(mark=>selected.intersectsNode(mark));
+    parts.push({id:el.closest("[data-row]").dataset.row,field:el.dataset.sheetField,start,end,marked});
   }
   return parts;
 }

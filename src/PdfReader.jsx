@@ -93,6 +93,7 @@ function PdfPageSlot({
   onSelect,
   onHighlight,
   onVisibleChange,
+  pageOverlay,
   t,
 }) {
   const wrapRef = useRef(null);
@@ -224,6 +225,7 @@ function PdfPageSlot({
           }
         }}
       />
+      {inRange && pageOverlay?.(pageNum)}
       {totalPages > 1 && <span className="pdf-page-badge">{pageNum} / {totalPages}</span>}
     </div>
   );
@@ -238,6 +240,7 @@ export function PdfReader({
   highlights,
   choicesById,
   continuous = false,
+  pageOverlay,
   onPages,
   onPageChange,
   onReady,
@@ -499,6 +502,7 @@ export function PdfReader({
                 choicesById={choicesById}
                 onSelect={onSelect}
                 onHighlight={onHighlight}
+                pageOverlay={pageOverlay}
                 onVisibleChange={handleVisibleChange}
                 t={t}
               />

@@ -1,3 +1,25 @@
+export const sheetDimensions = {
+  fontSizePt: {min:6, max:14, step:0.5},
+  marginMm: {min:4, max:20, step:1},
+  lineSpacing: {min:1.1, max:2, step:0.1},
+};
+
+export function validSheetDimension(value, {min,max,step}) {
+  if (!Number.isFinite(value) || value < min || value > max) return false;
+  const steps = (value-min)/step;
+  return Math.abs(steps-Math.round(steps)) < 1e-8;
+}
+
+export function sheetPrintSettings(sheet) {
+  // Older courses store a size name and have no custom paper dimensions.
+  return {
+    columns: Number.isInteger(sheet.columns) && sheet.columns>=1 && sheet.columns<=6 ? sheet.columns : 4,
+    fontSizePt: sheet.fontSizePt ?? ({Small:7.5,Medium:9,Large:11}[sheet.size] || 7.5),
+    marginMm: sheet.marginMm ?? 6,
+    lineSpacing: sheet.lineSpacing ?? 1.2,
+  };
+}
+
 // Keep consecutive topics together, reading down each column before moving right.
 export function sheetPages(heights, columns, pageHeight, headingHeight) {
   const pages = [];

@@ -1,4 +1,17 @@
 {
+  "Click a topic on the page to edit it. Select text to highlight it.": "点纸上的考点可编辑，选中文字可高亮。",
+  "Edit content": "编辑内容",
+  "Columns": "栏数",
+  "Font size": "字号",
+  "Page margins": "页边距",
+  "Line spacing": "行距",
+  "Increase {setting}": "增加{setting}",
+  "Decrease {setting}": "减小{setting}",
+  "Landscape A4 · {pages} page(s) · {shown} of {total} topics": "横向 A4 · {pages} 页 · 已选 {shown} / {total} 个考点",
+  "Edit all topics":"编辑全部考点",
+  "{shown} of {total} topics":"精选 {shown} / {total} 个考点",
+  "A4 · {pages} page(s) · {shown} of {total} topics":"横向 A4 · {pages} 页 · 精选 {shown} / {total} 个考点",
+  "A4 · {pages} page(s)":"横向 A4 · {pages} 页",
   "Preparing {totalFiles} documents…":"正在整理 {totalFiles} 份文档…",
   "Processed {doneFiles} of {totalFiles} documents":"已整理 {doneFiles} / {totalFiles} 份文档",
   "Retry here to continue where you left off.":"在此页重试即可接着整理。",
@@ -1290,6 +1303,6 @@
   "Unlimited (keep text size)": "不限页数（按所选字号）",
   "1 page": "1 页",
   "{n} pages": "{n} 页",
-  "Fit 1 page": "压缩至 1 页",
+  "Fit 1 page": "精选 1 页",
   "Fit {n} pages": "最多 {n} 页"
 }

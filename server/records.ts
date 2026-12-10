@@ -1,6 +1,7 @@
 import type { AddProjectedRow, ChatItem, ProjectedRow, ProjectedTables, SameCourse, WorkspaceItem, WorkspaceState, WorkspaceTable } from "./workspace-types.ts";
 import { derived, mapById, requireValue, time, validKey } from "./values.ts";
 import { seed } from "../src/data.js";
+import { sheetDimensions, validSheetDimension } from "../src/sheetLayout.js";
 import { validSheetMarks } from "../src/sheetMarks.js";
 import { validImagePreview } from "../src/imagePreview.js";
 import { importLegacyPractice } from "../src/legacyPractice.js";
@@ -192,7 +193,10 @@ export function project(s: WorkspaceState, user: string, now: number): Projected
     const sheet = c.cheatSheet;
     if (sheet != null) {
       const limited = (s: unknown, n: number) => typeof s === "string" && s.length <= n;
-      requireValue([2,3,4].includes(sheet.columns) && ["Small","Medium","Large"].includes(sheet.size) &&
+      requireValue([1,2,3,4,5,6].includes(sheet.columns) && ["Small","Medium","Large"].includes(sheet.size) &&
+        (sheet.fontSizePt === undefined || validSheetDimension(sheet.fontSizePt,sheetDimensions.fontSizePt)) &&
+        (sheet.marginMm === undefined || validSheetDimension(sheet.marginMm,sheetDimensions.marginMm)) &&
+        (sheet.lineSpacing === undefined || validSheetDimension(sheet.lineSpacing,sheetDimensions.lineSpacing)) &&
         typeof sheet.highlight === "boolean" && typeof sheet.weakFirst === "boolean" &&
         (sheet.pageLimit === undefined || [0,1,2,3,4].includes(sheet.pageLimit)) &&
         Array.isArray(sheet.rows) &&

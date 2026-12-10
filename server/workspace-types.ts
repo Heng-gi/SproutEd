@@ -19,7 +19,8 @@ export type WorkspaceItem = {
   deletedAt?: number | null;
 };
 export type CourseSheet = {
-  columns: 2 | 3 | 4; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
+  columns: 1 | 2 | 3 | 4 | 5 | 6; size: "Small" | "Medium" | "Large"; highlight: boolean; weakFirst: boolean;
+  fontSizePt?: number; marginMm?: number; lineSpacing?: number;
   pageLimit?: 0 | 1 | 2 | 3 | 4;
   sources?: string[];
   rows: { id: string; title: string; text: string; example?: string; highlight?: string; manual?: boolean;

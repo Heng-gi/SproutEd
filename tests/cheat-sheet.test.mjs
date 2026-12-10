@@ -95,6 +95,21 @@ test("selecting repeated words, merging overlaps, partial erasure and editing pr
   assert.deepEqual(replaceGenerated([second],[row]),[second]);
 });
 
+test("course metadata accepts legacy sheets and saves validated custom print dimensions",()=>{
+  const state=prepareSeed(), course=state.courses[0];
+  const legacy={...courseSheet(course),size:"Medium"};
+  const projectSheet=()=>[...project(state,"test",Date.now()).courses.values()][0].ui_meta.cheatSheet;
+  course.cheatSheet=legacy;
+  assert.deepEqual(projectSheet(),legacy);
+  const settings={...legacy,columns:6,fontSizePt:9.5,marginMm:12,lineSpacing:1.6};
+  course.cheatSheet=settings;
+  assert.deepEqual(projectSheet(),settings);
+  for (const invalid of [{columns:7},{fontSizePt:5},{marginMm:4.5},{lineSpacing:1.25}]) {
+    course.cheatSheet={...settings,...invalid};
+    assert.throws(projectSheet,/速查表格式无效/);
+  }
+});
+
 test("server preserves exact marks in course metadata and rejects bad ranges",()=>{
   const state=prepareSeed();
   const course=state.courses[0];
