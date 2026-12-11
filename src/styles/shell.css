@@ -70,15 +70,20 @@ main {
   color: var(--fg);
 }
 
-/* Monochrome Orbit logo invariant (AGENTS.md) */
+/* SproutEd dual-theme brand mark (switches between light & dark SVG assets) */
 .brand-mark {
   display: block;
   width: 28px;
-  height: 28px;
+  height: 30px;
   flex-shrink: 0;
-  background-color: var(--fg);
-  -webkit-mask: var(--brand-image) center / contain no-repeat;
-  mask: var(--brand-image) center / contain no-repeat;
+  background-image: var(--brand-image-light);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+:root[data-theme="dark"] .brand-mark {
+  background-image: var(--brand-image-dark);
 }
 
 .sidebar nav {

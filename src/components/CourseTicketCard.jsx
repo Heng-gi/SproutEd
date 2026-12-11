@@ -162,7 +162,7 @@ export function CourseTicketCard({
         <button type="button" className="course-ticket-body" onClick={onOpen}>
           <span className="course-ticket-eyebrow">
             <BookOpen size={13} aria-hidden="true" />
-            <span>AILearner</span>
+            <span>SproutEd</span>
           </span>
           <h2>{title}</h2>
           <p className="course-ticket-desc">

@@ -5,7 +5,8 @@ import { App } from "./App";
 import { useLanguage } from "./language";
 import { api, jsonOptions, WorkspaceClient, clearDeletedAccountCache } from "./workspaceClient";
 import { AuthShowcase } from "./components/AuthShowcase";
-import logoUrl from "./assets/logo.svg";
+import logoLightUrl from "./assets/logo-light.svg?inline";
+import logoDarkUrl from "./assets/logo-dark.svg?inline";
 
 const authEventKey = "ailearner-account-change";
 function announceAccountChange(deletedUser) {
@@ -30,6 +31,19 @@ export function WorkspaceRoot() {
     location.protocol === "file:" ||
     document.documentElement.hasAttribute("data-offline-demo") ||
     new URLSearchParams(location.search).get("demo") === "1";
+  useEffect(() => {
+    if (step === "ready") return;
+    const m = matchMedia("(prefers-color-scheme: dark)");
+    const sync = () => {
+      const theme = m.matches ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      const favicon = document.querySelector('link[rel="icon"]');
+      if (favicon) favicon.setAttribute("href", theme === "dark" ? logoDarkUrl : logoLightUrl);
+    };
+    sync();
+    m.addEventListener("change", sync);
+    return () => m.removeEventListener("change", sync);
+  }, [step]);
   function showLogin(message = "", notice = "") {
     activeClient.current = null;
     setClient(null);
@@ -214,8 +228,8 @@ export function WorkspaceRoot() {
       <div className="account-left">
         <header className="account-topbar">
           <div className="brand">
-            <span className="brand-mark" aria-hidden="true" style={{ "--brand-image": `url("${logoUrl}")` }} />
-            <strong>AILearner</strong>
+            <span className="brand-mark" aria-hidden="true" style={{ "--brand-image-light": `url("${logoLightUrl}")`, "--brand-image-dark": `url("${logoDarkUrl}")` }} />
+            <strong>SproutEd</strong>
           </div>
           <button type="button" className="language-toggle" onClick={toggleLanguage}>
             <Languages size={15} aria-hidden="true" />
@@ -240,7 +254,7 @@ export function WorkspaceRoot() {
           ) : (
             <form key={register ? "register" : "login"} onSubmit={submit}>
               <div>
-                <h1>{register ? label("创建学习账号", "Create an account") : label("欢迎来到 AILearner", "Welcome to AILearner")}</h1>
+                <h1>{register ? label("创建学习账号", "Create an account") : label("欢迎来到 SproutEd", "Welcome to SproutEd")}</h1>
                 <p className="account-subtitle">
                   {register
                   ? label("开启你的专属课程精读、分支问答与练习空间。", "Start your personal workspace for reading, branching Q&A, and practice.")

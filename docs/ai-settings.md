@@ -1,33 +1,39 @@
-# AI 模型与课程检索
+# AI Models & Hybrid RAG Configuration
 
-登录后打开「设置 → AI 模型」。对话模型生成回复，Embedding 模型供混合检索使用，重排序模型选填。每一项可以独立测试并设为默认。同一服务共用一份加密保存的密钥，刷新或重新登录后自动使用。曾在旧版配置的密钥需补填并保存一次。
+After signing in to **SproutEd**, open **Settings → AI Models** to configure your providers independently:
 
-## 服务端模型调用
+- **Chat Model** *(required for AI Q&A, course planning, concept extraction, summaries, grading, and cheat sheets)*
+- **Embedding Model** *(optional — enables Hybrid Keyword + Vector RAG powered by PostgreSQL `pgvector`)*
+- **Reranking Model** *(optional — re-scores retrieved passages before passing them to the Chat model)*
 
-登录版通过 Node.js 发起聊天、知识点生成、模型测试和模型列表请求。演示模式仍然可以从浏览器直连模型服务。登录版由后端访问供应商，供应商无需为浏览器配置 CORS。
+Each model role can be tested independently through its real endpoint. One API key can be shared across models from the same provider, encrypted at rest per account on the server, and never exposed in API responses or workspace exports.
 
-要接入自定义 OpenAI 兼容服务，在页面输入供应商的基础地址、密钥和模型 ID，然后点「测试并保存」。公网 HTTPS 地址可以直接使用，例如自定义网关、阿里云工作空间或 Azure 实例。建议粘贴供应商给出的完整基础地址，单独填写域名时应用补 `/v1`。
+---
 
-直接通过本机或局域网 IP 打开登录版时，也可以填写后端能访问的本地模型地址，比如 `http://127.0.0.1:11434` 的 Ollama，或 `http://192.168.1.20:1234/v1` 的 LM Studio。地址是从 Node.js 所在机器或容器访问的。在远程部署里，`127.0.0.1` 指向后端所在的机器或容器。
+## Server-Side Model Calls & Private Local LLMs
 
-使用反向代理或自有域名部署且确实需要访问内网模型时，部署者可在 `.env` 设置 `AILEARNER_AI_ALLOW_PRIVATE_NETWORK=1` 并重启。这是对该实例的开关，适用于只给受信任用户使用的实例，无需逐个登记模型地址。原先的 `AILEARNER_AI_BASE_URLS` 已移除。
+In the full-stack workspace, the Node.js backend proxies all model requests so providers do not need browser CORS configuration:
 
-后端会校验实际连接的地址，并拒绝云元数据、链路本地及其他保留目标和 HTTP 跳转。填写跳转后的最终 API 基础地址。密码、查询参数和片段不能放在基础地址里。保存密钥后，浏览器只接收该连接的保存状态。服务端按账号及连接解密并调用模型，工作区导出不携带密钥。
+- **Public HTTPS OpenAI-compatible services**: Paste the provider base URL, API key, and model ID, then click **Test & Save** (e.g., OpenAI, DeepSeek, SiliconFlow, Qwen/DashScope, OpenRouter, Azure, or custom gateways).
+- **Local / LAN models (Ollama, LM Studio, vLLM)**: When accessing SproutEd via `localhost` or a LAN IP, private addresses such as `http://127.0.0.1:11434/v1` (Ollama) or `http://192.168.1.20:1234/v1` (LM Studio) are supported directly.
+- **Trusted reverse-proxy deployments**: Set `AILEARNER_AI_ALLOW_PRIVATE_NETWORK=1` in `.env` and restart the server to allow private-network model URLs behind your own domain.
 
-| 路由 | 用途 |
-| --- | --- |
-| `POST /api/ai/chat` | 调用 Chat 模型。课程会话同时从当前课程检索资料 |
-| `POST /api/ai/test` | 按用途测试实际的对话、向量或重排序端点，向量测试返回维数 |
-| `POST /api/ai/models` | 读取兼容服务的可用模型列表 |
-| `PUT /api/ai/settings` | 按账号保存模型、检索参数及可选的密钥更新 |
+Outbound URLs are validated on the server to reject cloud metadata endpoints, link-local targets, and unsafe redirects.
 
-上述接口均沿用工作区会话认证。供应商拒绝 API 密钥时，页面提示供应商返回的状态，学习空间会话仍可用。
+### Backend AI Endpoints
 
-## 检索模式
+| Route | Purpose |
+| :--- | :--- |
+| `POST /api/ai/chat` | Stream/run Chat completion with account- and course-scoped retrieval |
+| `POST /api/ai/test` | Validate Chat, Embedding (returns vector dimension), or Reranking endpoints |
+| `POST /api/ai/models` | Fetch available model IDs from an OpenAI-compatible service |
+| `PUT /api/ai/settings` | Save per-account model definitions, retrieval policy, and encrypted keys |
 
-- **关键词检索**是默认模式。直接对本门课程已保存的文档文本分段做关键词匹配。开始课程问答只需要已配置的 Chat 模型。
-- **混合检索（关键词 + 向量）**需要 Embedding 模型。首次在课程中提问时按需为文档分段生成向量。后续提问会复用缓存，修改文档或切换向量模型后按需更新。
+---
 
-在「高级检索参数」可调整候选片段数 Top K、返回片段数 Top N、阈值和混合检索权重。重排序模型可用于两种模式。课程对话会将相关片段和文档名称传给模型。随手问从课程内打开时也使用当前课程，工作区首页的随手问只进行普通对话。
+## Retrieval Modes
 
-新表字段、旧数据兼容、迁移、验收和回退见 [AI 设置与课程检索数据库变更说明](ai-database-migration.md)。
+- **Keyword Retrieval (Default)**: Matches course document segments directly without requiring an embedding model.
+- **Hybrid Retrieval (Keyword + Vector)**: Generates embeddings on demand for course documents, caches vectors in PostgreSQL `pgvector` with content & model fingerprints, and blends lexical + semantic scores.
+
+Open **Advanced Retrieval Settings** to tune `Top K`, `Top N`, similarity threshold, and hybrid weight.

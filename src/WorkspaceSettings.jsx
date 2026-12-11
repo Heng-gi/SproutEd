@@ -159,7 +159,7 @@ export function WorkspaceSettings({connected, modelUser, section, setSection, re
           <button className="setting-button" onClick={openTrash}><Trash2 size={16}/>{t("Open Archive & Trash")}</button>
         </Row>
       </>;
-      case "About": return <Row label="AILearner" detail={t("Read course materials, discuss passages and revisit your learning history.")}/>;
+      case "About": return <Row label="SproutEd" detail={t("Read course materials, discuss passages and revisit your learning history.")}/>;
     }
   }
 

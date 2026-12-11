@@ -177,7 +177,8 @@ import {categories, formatPlan, generateSchedule, linkSchedule, localSchedule, p
 import {formatNoteMarkdown, missingPractice, prepareDay, supplementPractice, searchDay} from "./sprintMaterials";
 import {StudySchedule} from "./StudySchedule";
 import {WorkStatus} from "./WorkStatus";
-import brandLogo from "./assets/logo.svg?inline";
+import brandLogoLight from "./assets/logo-light.svg?inline";
+import brandLogoDark from "./assets/logo-dark.svg?inline";
 import {defaultThemeColor, normalTextSize, readingSize, workspaceZoom} from "./theme";
 const modelSettingsRoute = "settings/ai";
 function courseRoute() {
@@ -952,14 +953,17 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   useEffect(() => {
     const m = matchMedia("(prefers-color-scheme: dark)");
     const f = () => {
-      document.documentElement.dataset.theme =
+      const resolvedTheme =
         db.settings.theme === "system"
           ? m.matches
             ? "dark"
             : "light"
           : db.settings.theme;
+      document.documentElement.dataset.theme = resolvedTheme;
       document.documentElement.style.setProperty("--workspace-text-scale", String(textScale));
       document.documentElement.style.setProperty("--accent", themeColor);
+      const favicon = document.querySelector('link[rel="icon"]');
+      if (favicon) favicon.setAttribute("href", resolvedTheme === "dark" ? brandLogoDark : brandLogoLight);
     };
     f();
     m.addEventListener("change", f);
@@ -4665,8 +4669,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       <aside className="sidebar">
         <div className="sidebar-header">
           <button className="brand" {...railLabel("My workspace")} onClick={() => go("home")}>
-            <span role="img" aria-label="AILearner" className="brand-mark" style={{"--brand-image": 'url("' + brandLogo + '")'}} />
-            {expanded && <strong>AILearner</strong>}
+            <span role="img" aria-label="SproutEd" className="brand-mark" style={{"--brand-image-light": 'url("' + brandLogoLight + '")', "--brand-image-dark": 'url("' + brandLogoDark + '")'}} />
+            {expanded && <strong>SproutEd</strong>}
           </button>
           <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
             {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
@@ -4738,7 +4742,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             ) : (
               <I name="BookOpen" size={20} />
             )}
-            <span>{route === "home" ? "AILearner" : tr(title)}</span>
+            <span>{route === "home" ? "SproutEd" : tr(title)}</span>
           </div>
           <div className="top-actions">
             <button className="language-toggle" onClick={toggleLanguage}

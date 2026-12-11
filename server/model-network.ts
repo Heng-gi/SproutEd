@@ -91,7 +91,7 @@ export async function modelAddresses(url: URL, allowPrivate: boolean, resolve: (
   });
   if (candidates.length) return candidates;
   if (resolved.some(({address}) => addressKind(address) === "private"))
-    throw new ApiError(403, "Open AILearner on the local network to use a private model address.");
+    throw new ApiError(403, "Open SproutEd on the local network to use a private model address.");
   if (resolved.some(({address}) => addressKind(address) === "public"))
     throw new ApiError(422, "Use HTTPS for a public model address.");
   throw new ApiError(403, "This model address points to a reserved network address.");

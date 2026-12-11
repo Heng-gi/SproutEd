@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 const slidesZh = [
   {
-    before: "以前复习总要在讲义、课件和零散笔记之间反复切换。现在在 AILearner 里，",
+    before: "以前复习总要在讲义、课件和零散笔记之间反复切换。现在在 SproutEd 里，",
     highlight: "选定任意段落就能发起分支追问",
     after: "，所有高亮、批注和对话都紧贴原文页码，像一位记住我所有学习脉络的私人助教。",
     author: "双栏精读与分支追问",

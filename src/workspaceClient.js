@@ -197,7 +197,7 @@ export class WorkspaceClient {
     );
     const a = document.createElement("a");
     a.href = u;
-    a.download = "AILearner-待保存工作区.json";
+    a.download = "SproutEd-待保存工作区.json";
     a.click();
     setTimeout(() => URL.revokeObjectURL(u), 1000);
   }

@@ -1,6 +1,8 @@
 {
-  "name": "learning-assistant",
-  "version": "0.0.0",
+  "name": "sprouted",
+  "version": "1.0.0",
+  "description": "SproutEd — Source-anchored AI study workspace for course reading, branching discussions, hybrid RAG, and grounded practice.",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,6 +10,7 @@
     "build": "npm run typecheck:server && vite build && node scripts/prepare-sites-build.mjs",
     "preview": "vite preview",
     "preview:build": "npm run build && node scripts/make-standalone.mjs",
+    "package:release": "npm run preview:build && node scripts/package-release.mjs",
     "test:sites": "node --test tests/sites-worker.test.mjs",
     "start": "node --env-file-if-exists=.env server/start.ts",
     "test": "node --test tests/*.test.mjs",

@@ -38,7 +38,7 @@ export async function searchQuestions(query: unknown, language: unknown, signal:
     const url = new URL("https://" + host + "/w/api.php");
     url.search = new URLSearchParams({action:"query", list:"search", srsearch:query.trim(), srlimit:"6", format:"json"}).toString();
     const response = await request(url, {signal:AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      headers:{"User-Agent":"AILearner/1.0 (course practice search)"}, redirect:"error"});
+      headers:{"User-Agent":"SproutEd/1.0 (course practice search)"}, redirect:"error"});
     if (!response.ok) throw new ApiError(502, "Wikibooks search is temporarily unavailable.");
     const data = await response.json() as {query?:{search?:{title:string}[]}};
     if (!Array.isArray(data.query?.search)) throw new ApiError(502, "Wikibooks search is temporarily unavailable.");
@@ -84,7 +84,7 @@ export async function questionPages(results: Awaited<ReturnType<typeof searchQue
         const api=new URL("/w/api.php",original.origin);
         api.search=new URLSearchParams({action:"query",format:"json",formatversion:"2",prop:"extracts",explaintext:"1",exchars:"7500",
           titles:decodeURIComponent(original.pathname.slice(6))}).toString();
-        const res=await fetch(api,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)]),redirect:"error",headers:{"User-Agent":"AILearner/1.0 (course practice search)"}});
+        const res=await fetch(api,{signal:AbortSignal.any([signal,AbortSignal.timeout(8000)]),redirect:"error",headers:{"User-Agent":"SproutEd/1.0 (course practice search)"}});
         if(!res.ok) return row;
         const body=await res.json() as {query?:{pages?:{extract?:string}[]}};
         const text=body.query?.pages?.[0]?.extract;

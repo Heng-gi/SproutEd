@@ -880,7 +880,7 @@
   "Choose a model type.": "请选择模型类型。",
   "This connection does not support listing models.": "此连接不支持读取模型列表。",
   "Enter a public HTTPS address or a model address reachable by your local deployment.": "可填写公网 HTTPS 地址，或本地部署能访问的模型地址。",
-  "Open AILearner on the local network to use a private model address.": "请通过本机或局域网地址打开 AILearner，再连接内网模型。",
+  "Open SproutEd on the local network to use a private model address.": "请通过本机或局域网地址打开 SproutEd，再连接内网模型。",
   "Use HTTPS for a public model address.": "公网模型地址请使用 HTTPS。",
   "This model address points to a reserved network address.": "模型地址指向系统保留的网络地址，请检查填写的基础地址。",
   "The model provider redirected the request. Enter its final API base URL.": "模型服务返回了跳转，请填写跳转后的最终 API 基础地址。",
