@@ -3,59 +3,58 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./brand-assets/sprouted-lockup-bilingual-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="./brand-assets/sprouted-lockup-bilingual-light.svg" />
-  <img alt="SproutEd · 学芽" src="./brand-assets/sprouted-lockup-bilingual-light.svg" width="520" />
+  <img alt="SproutEd · 学芽" src="./brand-assets/sprouted-lockup-bilingual-light.svg" width="480" />
 </picture>
 
-### A quiet, source-anchored AI study workspace for deep course reading, branching discussions, hybrid RAG, and grounded practice.
+<h3>Your source-anchored AI study workspace for entire courses.</h3>
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 <p>
-  <a href="https://github.com/Heng-gi/AILearner/releases"><img src="https://img.shields.io/badge/Download-Release%20ZIP-3CB084?style=flat-square&logo=github" alt="Download Release ZIP" /></a>
-  <a href="./compose.yaml"><img src="https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
-  <a href="./package.json"><img src="https://img.shields.io/badge/Node.js-%3E%3D22.18-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 22.18+" /></a>
+  <a href="https://github.com/Heng-gi/AILearner/releases"><img src="https://img.shields.io/badge/Releases-Download%20ZIP-3CB084?style=flat-square&logo=github" alt="Download ZIP" /></a>
+  <a href="./compose.yaml"><img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
+  <a href="./package.json"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 22.18+" /></a>
   <a href="./db/postgres"><img src="https://img.shields.io/badge/PostgreSQL%2017-pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17 + pgvector" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4C6694?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p>
-  <a href="#demo-video">Demo Video</a> ·
-  <a href="#key-highlights">Key Highlights</a> ·
-  <a href="#get-sprouted--deployment-options">Deployment Options</a> ·
-  <a href="./docs/self-hosting.md">Self-Hosting Guide</a> ·
-  <a href="./docs/ai-settings.md">AI &amp; RAG Setup</a>
+  <a href="#why-sprouted">Why SproutEd</a> ·
+  <a href="#highlights">Highlights</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="./docs/self-hosting.md">Self-Hosting</a> ·
+  <a href="./docs/ai-settings.md">AI &amp; RAG</a>
 </p>
 
 </div>
 
 ---
 
-## Demo Video
+**SproutEd** (学芽) turns scattered slides, PDFs, notes, and problem sets into one calm, persistent course workspace.
 
-> **Product Walkthrough Video — Coming Soon**
->
-> <!--
->   To embed your demo video on GitHub:
->   1. Drag and drop your .mp4 / .mov file directly into the GitHub editor here (GitHub auto-hosts and renders an inline HTML5 player), OR
->   2. Replace the placeholder block below with a clickable YouTube / Bilibili thumbnail link.
-> -->
+Instead of copy-pasting into stateless chat windows that forget what page you were reading, SproutEd anchors every highlight, note, follow-up branch, and practice question directly back to your original course materials.
 
+<!--
+  DEMO VIDEO SLOT
+  Drag & drop an .mp4 / .mov directly here in the GitHub editor (GitHub renders an inline player automatically),
+  or replace this table with a YouTube / Bilibili thumbnail link.
+-->
 <div align="center">
   <table>
     <tr>
-      <td align="center" width="760" height="220">
+      <td align="center" width="760" height="210">
         <br />
         <picture>
           <source media="(prefers-color-scheme: dark)" srcset="./brand-assets/sprouted-icon-dark.svg" />
           <source media="(prefers-color-scheme: light)" srcset="./brand-assets/sprouted-icon-light.svg" />
-          <img alt="SproutEd Icon" src="./brand-assets/sprouted-icon-light.svg" width="54" />
+          <img alt="SproutEd" src="./brand-assets/sprouted-icon-light.svg" width="52" />
         </picture>
         <br /><br />
-        <strong>Video Demo Slot Reserved</strong>
+        <strong>Demo Video — Coming Soon</strong>
         <br />
-        <sub>Drop a GitHub-hosted <code>.mp4</code> or video link here to showcase SproutEd's dual-panel reading, branching Q&amp;A, exam sprint planning, and A4 cheat-sheet generation.</sub>
+        <sub>Reserved space for the product walkthrough video (reading → branching Q&amp;A → exam sprint → A4 cheat sheet).</sub>
         <br /><br />
       </td>
     </tr>
@@ -64,137 +63,96 @@
 
 ---
 
-## Key Highlights
+## Why SproutEd?
 
-| Capability | What Makes SproutEd Different |
+Generic AI chats are built for one-off prompts, not studying a real 16-week course or cramming for finals.
+
+| Typical AI Chat | **SproutEd** |
 | :--- | :--- |
-| **Dual-Panel Source-Anchored Reader** | Read **PDF, PPT/PPTX, DOC/DOCX, Markdown, TXT, and images** side-by-side with AI discussions. Original pagination, figures, and tables are preserved via PDF.js and server-side LibreOffice rendering. |
-| **Branching Dialogue Trees & Inline Annotations** | Highlight any passage in a document or AI reply to branch a focused follow-up conversation, add **lavender margin notes**, or quote into your draft. Yellow highlights, purple overlap underlines, overlap counters, and one-click citation jump-back keep every thread anchored to the exact page. |
-| **Conversational Course Builder & Exam Sprint** | Plan either a **Regular Course** or a **1–30 Day Exam Sprint** conversationally with AI before committing. Exam mode bundles daily study notes, source documents, and grounded exercises per day with independent day-level retries. |
-| **Hybrid Keyword + Vector RAG & Course Memory** | Powered by **PostgreSQL 17 + `pgvector`**. Starts with fast zero-config keyword retrieval and upgrades seamlessly to Hybrid (Keyword + Vector) retrieval with optional Reranking, strictly scoped to your account and active course. Tracks editable learner profiles, concept graphs, and source-linked course memory. |
-| **Grounded Practice & Printable A4 Cheat Sheets** | Automatically detects exercises from uploaded slides/handouts (with CJK/EN OCR support), grades objective and written responses, and generates customizable **multi-column landscape A4 PDF cheat sheets** with live local PDF preview, yellow highlights, weak-topic prioritization, and optional 1–4 page budgets. |
-| **BYO AI Providers & Privacy-First Self-Hosting** | Configure **Chat, Embedding, and Reranking** models independently across OpenAI-compatible public HTTPS services or local private models (**Ollama, LM Studio, vLLM**). Per-account API keys are encrypted at rest on the server and never leaked in responses or exports. |
+| Long, messy linear threads — hard to dig deeper without losing your place | **Branching dialogue trees** anchored to exact passages and slide pages |
+| Re-uploading PDFs and losing context across sessions | **Course-scoped Hybrid RAG + Learning Memory** backed by PostgreSQL + `pgvector` |
+| Static answers with no tie back to slides or exams | **Auto-extracted exercises, AI grading & printable A4 cheat sheets** linked to source pages |
+| Vendor lock-in & cloud-only | **Self-hosted & BYO models** — use OpenAI-compatible APIs or local Ollama / LM Studio |
 
----
-
-## Get SproutEd & Deployment Options
-
-Choose the workflow that fits you best — from a **1-second offline preview** to a **full multi-user Docker deployment**.
-
-| Option | Best For | Prerequisites | Default URL |
-| :--- | :--- | :--- | :--- |
-| **[1. Direct Download (ZIP)](#1-direct-download-github-releases-zip)** | Zero-clone quick start or offline trial | Browser (Demo) or Docker / Node.js | `preview.html` or `http://127.0.0.1:8175/` |
-| **[2. Docker Compose](#2-docker-compose-recommended)** | Full self-hosting with Office previews & pgvector | Docker & Docker Compose | `http://127.0.0.1:8175/` |
-| **[3. Local Node.js + PostgreSQL](#3-local-nodejs--postgresql)** | Local development or bare-metal servers | Node.js `>=22.18`, PostgreSQL 17 + `pgvector` | `http://127.0.0.1:5173/` |
-| **[4. Instant Demo Mode](#4-instant-browser-demo-no-database)** | Exploring the UI without a database | Node.js `>=22.18` | `http://127.0.0.1:5173/?demo=1` |
-| **[5. Static / Workers Preview](#5-static-bundle--cloudflare-workers)** | Static demo hosting / Sites handoff | Node.js `>=22.18` | `dist/client/` + `worker/index.js` |
-
----
-
-### 1. Direct Download (GitHub Releases ZIP)
-
-Download pre-packaged `.zip` archives directly from **[GitHub Releases](../../releases)** (automatically built and checksummed by GitHub Actions on every version tag):
-
-- **`SproutEd-vX.Y.Z-offline-demo.zip`** — Unzip and double-click `preview.html` to try the workspace immediately in your browser with zero installation.
-- **`SproutEd-vX.Y.Z-portable.zip`** — Complete pre-built full-stack bundle (client, Node.js API, PostgreSQL schema, Docker files, and launcher scripts). Unzip and run:
-  - **macOS / Linux**: `./start-docker.sh`
-  - **Windows**: Double-click `start-docker.bat`
-
-You can also build the release archives locally at any time:
-
-```bash
-npm ci
-npm run package:release
-# Outputs release/SproutEd-v*-portable.zip, release/SproutEd-v*-offline-demo.zip, and SHA256SUMS.txt
+```mermaid
+flowchart LR
+  A["1. Upload Materials<br/>PDF · PPTX · DOCX · Images"] --> B["2. Read & Branch<br/>Side-by-side Q&A · Highlights · Notes"]
+  B --> C["3. Build Memory<br/>Knowledge Graph · Hybrid RAG"]
+  C --> D["4. Master & Print<br/>Grounded Practice · A4 Cheat Sheet"]
 ```
 
 ---
 
-### 2. Docker Compose (Recommended)
+## Highlights
 
-Includes **SproutEd** (Node.js 24 + pre-installed LibreOffice & CJK fonts for PPT/Word pagination) and **PostgreSQL 17 + `pgvector`**:
+- **Side-by-Side Original Reader**: Read **PDF, PPT/PPTX, DOC/DOCX, Markdown, TXT, and images** right next to AI chat, keeping original slide layouts, figures, and page numbers.
+- **Branching Q&A & Inline Annotations**: Select any sentence in a document or AI reply to spawn a child discussion, add a lavender margin note, or jump straight back from yellow highlights and citation badges.
+- **Course Builder & 1–30 Day Exam Sprint**: Plan a full semester or an exam countdown conversationally with AI — automatically organizing daily notes, source slides, and practice sets.
+- **Hybrid RAG & Persistent Learning Memory**: Starts with zero-config keyword retrieval and upgrades to **PostgreSQL `pgvector` hybrid search + reranking**, tracking your concept graph and weak spots per course.
+- **Grounded Practice & A4 Cheat Sheets**: Extract exercises from handouts (with built-in EN/ZH OCR), grade written answers, and export customizable multi-column **A4 landscape PDF cheat sheets** with live preview.
+- **Bring Your Own Models & Full Privacy**: Plug in separate **Chat, Embedding, and Reranking** models (OpenAI, DeepSeek, Qwen, OpenRouter, Ollama, LM Studio, vLLM) with encrypted per-account keys and full data export.
+
+---
+
+## Quick Start
+
+Pick whichever way is fastest for you:
+
+### Option 1 — Try Instantly (No Install, Offline ZIP)
+
+Download **`SproutEd-vX.Y.Z-offline-demo.zip`** from **[GitHub Releases](../../releases)**, unzip it, and double-click **`preview.html`** in your browser. Zero dependencies required.
+
+### Option 2 — Docker Compose (Recommended for Self-Hosting)
+
+Includes **SproutEd**, **PostgreSQL 17 + `pgvector`**, and **LibreOffice** (for PPT/Word paged previews) out of the box:
 
 ```bash
 git clone https://github.com/Heng-gi/AILearner.git sprouted
 cd sprouted
-cp .env.example .env
-# Edit .env and set a secure POSTGRES_PASSWORD
+cp .env.example .env   # Set POSTGRES_PASSWORD
 docker compose up -d --build --wait
 ```
 
-Open **`http://127.0.0.1:8175/`** in your browser to create your account and connect your AI model in **Settings → AI Models**.
+Open **`http://127.0.0.1:8175/`**, create an account, and add your model key in **Settings → AI Models**.
 
-- Health check: `http://127.0.0.1:8175/api/health`
-- Stop / resume without losing data: `docker compose stop` / `docker compose start`
-- Pre-built multi-arch images (`linux/amd64`, `linux/arm64`) are also published to `ghcr.io/<owner>/sprouted:latest` on release tags.
-- See [docs/self-hosting.md](./docs/self-hosting.md) for custom ports, LAN exposure, reverse proxies, and database/file backup instructions.
+> **Prefer not to `git clone`?** Download **`SproutEd-vX.Y.Z-portable.zip`** from **[GitHub Releases](../../releases)**, unzip, and run `./start-docker.sh` (macOS/Linux) or double-click `start-docker.bat` (Windows). Pre-built multi-arch images are also published to `ghcr.io/<owner>/sprouted:latest` on release tags.
 
----
+### Option 3 — Local Node.js (Dev or Bare-Metal)
 
-### 3. Local Node.js + PostgreSQL
-
-Requires **Node.js `>= 22.18`** (Node 24 LTS recommended) and **PostgreSQL 17** with the **`pgvector`** extension:
+Requires **Node.js `>= 22.18`** (Node 24 LTS recommended):
 
 ```bash
-npm ci
-cp .env.example .env
-# Configure POSTGRES_URL (or POSTGRES_HOST / POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD) in .env
-```
-
-- **Development (HMR + API)**:
-  ```bash
-  npm run dev -- --host 127.0.0.1 --open
-  ```
-- **Production**:
-  ```bash
-  npm run build
-  npm start
-  ```
-
-> **Optional Office Previews**: Install LibreOffice (`Writer` + `Impress`) on the host machine to enable paged PPT/PPTX/DOC/DOCX previews (already included in the Docker image). See [docs/self-hosting.md](./docs/self-hosting.md#3-optional-office-pptpptxdocdocx-paged-preview).
-
----
-
-### 4. Instant Browser Demo (No Database)
-
-Try the full interface immediately without PostgreSQL — data stays locally in your browser:
-
-```bash
+# Quick browser demo (no PostgreSQL needed)
 npm ci
 npm run dev -- --host 127.0.0.1 --open "/?demo=1"
 ```
 
-Or generate a standalone single-file offline HTML bundle (`preview.html`):
+```bash
+# Full-stack with your own PostgreSQL 17 + pgvector (configure POSTGRES_URL in .env)
+npm ci
+npm run dev -- --host 127.0.0.1 --open
+```
+
+<details>
+<summary><strong>More build &amp; deployment targets</strong> (Production Node, Release ZIP Packaging, Static / Workers)</summary>
 
 ```bash
-npm run preview:build
+npm run build            # Type-check backend + build production client & Sites bundle
+npm start                # Run production Node.js server
+npm run preview:build    # Rebuild single-file offline preview.html
+npm run package:release  # Build release/*.zip archives + SHA256SUMS.txt locally
+npm run test:sites       # Verify Cloudflare Workers / Sites static handoff
 ```
+
+</details>
 
 ---
 
-### 5. Static Bundle / Cloudflare Workers
+## Tech Stack & Docs
 
-Build the static demo bundle and verify the worker handoff artifacts (`dist/client/index.html`, `dist/server/index.js`, `dist/.openai/hosting.json`):
-
-```bash
-npm run build
-npm run test:sites
-```
-
----
-
-## Architecture & Tech Stack
-
-- **Frontend**: React 19, Vite 6, Geist & Noto Sans SC typography, Lucide icons, PDF.js, Tesseract.js (OCR), PDFKit (local A4 cheat-sheet generation), KaTeX + Highlight.js Markdown renderer.
-- **Backend**: Native Node.js + TypeScript (`server/`), encrypted per-account credential storage, bounded LibreOffice preview queue, server-side SSRF-safe AI proxy.
-- **Database**: PostgreSQL 17 + `pgvector` (`db/postgres/`) with automated migrations, content-addressed file deduplication, and vector embedding caching.
-
-## Documentation
-
-- [Self-Hosting, Docker & Backup Guide](./docs/self-hosting.md)
-- [AI Models, Local LLMs & Hybrid RAG Configuration](./docs/ai-settings.md)
-- [Brand Identity & SVG Asset Showcase](./brand-assets/sprouted-brand-report.svg)
+- **Stack**: React 19 · Vite 6 · Node.js & TypeScript · PostgreSQL 17 + `pgvector` · PDF.js · LibreOffice · Tesseract.js · PDFKit
+- **Guides**: [Self-Hosting, Docker & Backup](./docs/self-hosting.md) · [AI Models, Local LLMs & Hybrid RAG](./docs/ai-settings.md) · [Brand Assets](./brand-assets/sprouted-brand-report.svg)
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+[MIT](./LICENSE)
