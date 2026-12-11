@@ -151,7 +151,7 @@ npm run test:sites       # Verify Cloudflare Workers / Sites static handoff
 ## Tech Stack & Docs
 
 - **Stack**: React 19 · Vite 6 · Node.js & TypeScript · PostgreSQL 17 + `pgvector` · PDF.js · LibreOffice · Tesseract.js · PDFKit
-- **Guides**: [Self-Hosting, Docker & Backup](./docs/self-hosting.md) · [AI Models, Local LLMs & Hybrid RAG](./docs/ai-settings.md) · [Brand Assets](./brand-assets/sprouted-brand-report.svg)
+- **Guides**: [Self-Hosting, Docker & Backup](./docs/self-hosting.md) · [AI Models, Local LLMs & Hybrid RAG](./docs/ai-settings.md)
 
 ## License
 

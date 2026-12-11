@@ -151,7 +151,7 @@ npm run test:sites       # 校验 Cloudflare Workers / Sites 产物
 ## 技术栈与进阶文档
 
 - **技术栈**：React 19 · Vite 6 · Node.js & TypeScript · PostgreSQL 17 + `pgvector` · PDF.js · LibreOffice · Tesseract.js · PDFKit
-- **进阶文档**：[自托管、LibreOffice 与备份恢复指南](./docs/self-hosting.md) · [AI 模型接入、本地模型与 RAG 配置](./docs/ai-settings.md) · [品牌视觉标识与 SVG 资产规范](./brand-assets/sprouted-brand-report.svg)
+- **进阶文档**：[自托管、LibreOffice 与备份恢复指南](./docs/self-hosting.md) · [AI 模型接入、本地模型与 RAG 配置](./docs/ai-settings.md)
 
 ## 开源协议
 

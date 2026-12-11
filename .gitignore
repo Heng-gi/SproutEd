@@ -2,6 +2,7 @@ node_modules/
 .local/
 dist/
 release/
+preview.html
 .vite/
 coverage/
 *.log
