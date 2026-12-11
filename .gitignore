@@ -18,6 +18,7 @@ Thumbs.db
 .idea/
 .vscode/
 docs/competition/
+promo-video/
 scripts/*competition*
 scripts/generate-vivid-architectures.mjs
 scripts/update-docx-figures.mjs
