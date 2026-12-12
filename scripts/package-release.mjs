@@ -20,6 +20,8 @@ const portableRoots = [
   "Dockerfile",
   "compose.yaml",
   "compose.dev.yaml",
+  "start-docker.bat",
+  "start-docker.sh",
   "index.html",
   "preview.html",
   "tsconfig.server.json",
@@ -30,9 +32,11 @@ const portableRoots = [
   "dist/client",
   "docs",
   "scripts/make-standalone.mjs",
+  "scripts/package-release.mjs",
   "scripts/prepare-sites-build.mjs",
   "server",
   "src",
+  "tests",
   "worker",
 ];
 
@@ -40,12 +44,7 @@ const ignoredNames = new Set([".DS_Store", "Thumbs.db", "competition"]);
 
 async function addEntry(zip, relPath, zipPrefix) {
   const fullPath = path.join(root, relPath);
-  let stat;
-  try {
-    stat = await fs.stat(fullPath);
-  } catch {
-    return;
-  }
+  const stat = await fs.stat(fullPath);
   const base = path.basename(relPath);
   if (ignoredNames.has(base)) return;
 
@@ -60,12 +59,13 @@ async function addEntry(zip, relPath, zipPrefix) {
 
   const content = await fs.readFile(fullPath);
   const archivePath = path.posix.join(zipPrefix, relPath.replace(/\\/g, "/"));
-  zip.file(archivePath, content);
+  zip.file(archivePath, content, { unixPermissions: relPath === "start-docker.sh" ? 0o755 : 0o644 });
 }
 
 async function writeZip(zip, outName) {
   const buf = await zip.generateAsync({
     type: "nodebuffer",
+    platform: "UNIX",
     compression: "DEFLATE",
     compressionOptions: { level: 9 },
   });
@@ -83,30 +83,13 @@ const portableZip = new JSZip();
 for (const rel of portableRoots) {
   await addEntry(portableZip, rel, portablePrefix);
 }
-portableZip.file(
-  `${portablePrefix}/start-docker.sh`,
-  `#!/usr/bin/env bash
-set -euo pipefail
-if [ ! -f .env ]; then
-  cp .env.example .env
-  echo "[SproutEd] Created .env from .env.example — edit POSTGRES_PASSWORD if needed."
-fi
-docker compose up -d --build --wait
-echo "[SproutEd] Running at http://127.0.0.1:\${AILEARNER_PORT:-8175}/"
-`,
-  { unixPermissions: "755" }
-);
-portableZip.file(
-  `${portablePrefix}/start-docker.bat`,
-  `@echo off\r\nif not exist .env (\r\n  copy .env.example .env >nul\r\n  echo [SproutEd] Created .env from .env.example - edit POSTGRES_PASSWORD if needed.\r\n)\r\ndocker compose up -d --build --wait\r\necho [SproutEd] Open http://127.0.0.1:8175/ in your browser.\r\npause\r\n`
-);
 
 const portableResult = await writeZip(portableZip, `SproutEd-v${version}-portable.zip`);
 
 // 2. Standalone Zero-Install Offline Demo Archive
 const demoPrefix = `SproutEd-v${version}-offline-demo`;
 const demoZip = new JSZip();
-for (const rel of ["preview.html", "README.md", "README.zh-CN.md", "LICENSE"]) {
+for (const rel of ["preview.html", "README.md", "README.zh-CN.md", "LICENSE", "brand-assets", "docs"]) {
   await addEntry(demoZip, rel, demoPrefix);
 }
 const demoResult = await writeZip(demoZip, `SproutEd-v${version}-offline-demo.zip`);
