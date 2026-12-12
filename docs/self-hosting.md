@@ -8,11 +8,11 @@ This guide covers self-hosting **SproutEd** with Docker Compose, external Postgr
 
 The official Docker stack bundles **Node.js 24**, **LibreOffice** (for PPT/PPTX/DOC/DOCX paged previews with CJK fonts), and **PostgreSQL 17 + `pgvector`**.
 
-For a first install, extract the **portable** ZIP from [GitHub Releases](https://github.com/Heng-gi/AILearner/releases/latest) and run `start-docker.bat` on Windows or `bash start-docker.sh` on macOS or Linux. The launcher creates `.env` with a random database password if the file is missing. Keep that file for future starts.
+For a first install, [download SproutEd.zip](https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip), extract it, and run `start-docker.bat` on Windows or `bash start-docker.sh` on macOS or Linux. The launcher creates `.env` with a random database password if the file is missing. Keep that file for future starts.
 
 For manual setup, follow these steps.
 
-1. From the repository root or extracted portable folder, copy the template if you do not already have a `.env` file.
+1. From the repository root or the extracted folder, copy the template if you do not already have a `.env` file.
 
    ```bash
    cp .env.example .env

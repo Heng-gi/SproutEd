@@ -30,19 +30,26 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test, build the offline preview, and verify the production bundle
+      - name: Test and verify the production build
         run: |
           npm test
-          npm run preview:build
+          npm run build
           npm run test:sites
 
-      - name: Build downloadable release archives (.zip)
+      - name: Package and verify the full application
         env:
           RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
         run: |
           node scripts/package-release.mjs
           cd release
           sha256sum --check SHA256SUMS.txt
+          unzip -tq SproutEd.zip
+          for file in start-docker.bat start-docker.sh compose.yaml Dockerfile db/postgres/001_schema.sql server/start.ts dist/client/index.html; do
+            unzip -Z1 SproutEd.zip "*/$file" > /dev/null
+          done
+          if unzip -Z1 SproutEd.zip | grep -E '/(preview\.html|\.env|[^/]*-offline-demo\.zip)$'; then
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -51,20 +58,22 @@ jobs:
           name: SproutEd ${{ inputs.version || github.ref_name }}
           fail_on_unmatched_files: true
           body: |
-            **SproutEd · 学芽** — [English](https://github.com/${{ github.repository }}/blob/${{ inputs.version || github.ref_name }}/README.md) · [简体中文](https://github.com/${{ github.repository }}/blob/${{ inputs.version || github.ref_name }}/README.zh-CN.md)
+            ## [Download SproutEd.zip · 下载完整版](https://github.com/${{ github.repository }}/releases/download/${{ inputs.version || github.ref_name }}/SproutEd.zip)
 
-            | Download · 下载 | Getting started · 使用方法 |
+            The ZIP includes the web app, Node.js server, database setup and launchers. Start Docker with Compose v2 or later, extract the ZIP, then run the launcher for your system. The first build needs internet access.
+
+            完整包包含前端、Node.js 后端、数据库初始化脚本和启动脚本。先启动 Docker（含 Compose v2 或更高版本），解压后按系统启动。首次构建需要联网。
+
+            | System · 系统 | Start · 启动 |
             | --- | --- |
-            | `offline-demo.zip` | Extract and open `preview.html` to try the SQL example. 解压后打开 `preview.html` 体验 SQL 示例，无需安装。 |
-            | `portable.zip` | Start Docker, extract the ZIP and run `start-docker.bat` (Windows) or `bash start-docker.sh` (macOS/Linux). 启动 Docker，解压后按系统运行对应脚本。 |
-            | `SHA256SUMS.txt` | SHA-256 checksums for both ZIPs. 两个压缩包的 SHA-256 校验值。 |
+            | Windows | Double-click `start-docker.bat` · 双击运行 |
+            | macOS / Linux | Run `bash start-docker.sh` in the extracted folder · 在解压目录执行 |
 
-            After startup, open [SproutEd](http://127.0.0.1:8175/) and configure **Settings → AI models → Chat model**.
+            Open [SproutEd](http://127.0.0.1:8175/), create an account and connect your model in **Settings → AI models → Chat model**. [English guide](https://github.com/${{ github.repository }}/blob/${{ inputs.version || github.ref_name }}/README.md)
 
-            部署完成后打开[学芽](http://127.0.0.1:8175/)，在「设置 → AI 模型 → 对话模型」里配置自己的模型。
+            打开[学芽](http://127.0.0.1:8175/)注册账号，在「设置 → AI 模型 → 对话模型」中接入自己的模型。[中文指南](https://github.com/${{ github.repository }}/blob/${{ inputs.version || github.ref_name }}/README.zh-CN.md)
           files: |
-            release/SproutEd-*-portable.zip
-            release/SproutEd-*-offline-demo.zip
+            release/SproutEd.zip
             release/SHA256SUMS.txt
 
   docker-publish:

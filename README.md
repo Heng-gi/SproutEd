@@ -12,8 +12,8 @@
 <p>SproutEd is a self-hosted AI study workspace. Read with your slides open, quiz yourself on your notes, and print an A4 study sheet.</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-offline-demo.zip"><strong>Download the offline demo</strong></a> ·
-  <a href="#self-host-with-docker"><strong>Self-host with Docker</strong></a> ·
+  <a href="https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip"><strong>Download SproutEd.zip</strong></a> ·
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="https://github.com/Heng-gi/AILearner/releases/latest">Latest release</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
@@ -22,11 +22,26 @@
 
 https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
-## Try it without installing anything
+## Quick start
 
-[Download the demo ZIP](https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-offline-demo.zip), extract it, and open `preview.html` in a browser. You can explore the sample course without an account, a database, or an API key. Use the language switch in the top bar for English. The sample handout is in Chinese.
+[**Download SproutEd.zip**](https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip) and extract it. The ZIP includes the web app, Node.js server, database setup, and launchers for Windows, macOS, and Linux.
 
-Open **Database Systems · Example** and the conversation **Which rows and columns does this query return?** The student asks whether changing `SELECT name` to `SELECT id, name` changes which students appear. Click the source in the reply to see the original query and check the `WHERE` clause for yourself.
+**1. Start Docker** with Compose v2 or later. The first run needs internet access to fetch dependencies. Docker sets up PostgreSQL 17 with pgvector and LibreOffice for paginated Office previews.
+
+**2. Run the launcher** from the extracted folder.
+
+| System | Start SproutEd |
+| --- | --- |
+| Windows | Double-click `start-docker.bat` |
+| macOS / Linux | Open a terminal in the folder and run `bash start-docker.sh` |
+
+The launcher creates `.env` with a random database password. Keep this file. If you already have one, make sure `POSTGRES_PASSWORD` is set.
+
+**3. Open [SproutEd](http://127.0.0.1:8175/) and create an account.** Use the language switch in the top bar for English. In **Settings → AI models → Chat model → Configure**, choose a provider, select or enter a model ID, add a key if required, and click **Test and save**.
+
+Try it with a PDF from your course. Select a definition, ask *“What’s a counterexample?”*, then click the highlight to reopen the discussion.
+
+> You can use OpenAI-compatible APIs, DeepSeek, Ollama, or LM Studio. Keyword search works with just a chat model. [Embeddings and reranking](./docs/ai-settings.md) are optional. When you use a cloud model, your prompt and relevant course excerpts go to that provider.
 
 ## From the first lecture to the final exam
 
@@ -34,30 +49,6 @@ Open **Database Systems · Example** and the conversation **Which rows and colum
 - **Find the explanation again.** Reopen a discussion from its highlight, jump from a citation to the source page, or follow a concept in the knowledge graph to related notes and conversations.
 - **Practice what you studied.** Generate questions from notes or import an exercise sheet. Get feedback on written answers. For a close deadline, plan a 1–30 day exam sprint with readings, notes, and exercises for each day.
 - **Take one page with you.** Select a definition or formula and choose **Add to cheat sheet**. Edit entries in the preview, adjust columns and font size, and export an A4 PDF.
-
-## Self-host with Docker
-
-For your own courses, accounts, and saved uploads, install **Docker with Compose v2 or later**. The stack includes PostgreSQL 17 with pgvector and LibreOffice for paginated Office previews. The first build needs internet access.
-
-**1. Get the app.** [Download and extract the portable ZIP](https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-portable.zip) or clone the repository.
-
-```sh
-git clone --depth 1 https://github.com/Heng-gi/AILearner.git sprouted
-cd sprouted
-```
-
-**2. Start Docker and run the launcher** in the extracted or cloned folder.
-
-| System | Start SproutEd |
-| --- | --- |
-| Windows | Double-click `start-docker.bat` |
-| macOS / Linux | Run `bash start-docker.sh` |
-
-The launcher creates `.env` with a random database password on first use. Keep this file. If you already have one, make sure `POSTGRES_PASSWORD` is set.
-
-**3. Open [SproutEd](http://127.0.0.1:8175/)** and create an account. In **Settings → AI models → Chat model → Configure**, choose a provider, enter the model ID and any required key, then select **Test and save**.
-
-You can use OpenAI-compatible APIs, DeepSeek, Ollama, or LM Studio. Keyword search works without an embedding model. [Embeddings and reranking](./docs/ai-settings.md) are optional. When you use a cloud model, your prompt and relevant course excerpts go to that provider.
 
 <details>
 <summary>Manual Compose setup, ports, and troubleshooting</summary>
@@ -75,15 +66,23 @@ docker compose ps
 
 </details>
 
-## Develop locally
+<details>
+<summary>Run from source or develop locally</summary>
 
-For a browser-only preview, use Node.js 22.18+ (24 recommended).
+```sh
+git clone --depth 1 https://github.com/Heng-gi/AILearner.git sprouted
+cd sprouted
+```
+
+Run the same Docker launcher from the repository root. For local development with Node.js 22.18+ (24 recommended), [configure PostgreSQL and pgvector](./docs/self-hosting.md#2-local--bare-metal-nodejs--postgresql) first.
 
 ```sh
 npm ci
-npm run dev -- --host 127.0.0.1 --open "/?demo=1"
+npm run dev -- --host 127.0.0.1 --open
 ```
 
-Run `npm test` for unit tests, then `npm run build` and `npm run test:sites` to verify the production build. For the full API, follow the [Node.js and PostgreSQL guide](./docs/self-hosting.md#2-local--bare-metal-nodejs--postgresql).
+Run `npm test` for unit tests, then `npm run build` and `npm run test:sites` to verify the production build.
+
+</details>
 
 [Deployment and backups](./docs/self-hosting.md) · [Model setup](./docs/ai-settings.md) · [Report an issue](https://github.com/Heng-gi/AILearner/issues) · [MIT license](./LICENSE)
