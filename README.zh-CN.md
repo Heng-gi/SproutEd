@@ -12,7 +12,7 @@
 <p>学芽是可自托管的 AI 学习助手。读课件、追问、用笔记出题，最后整理成可打印的 A4 速查表。</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>下载完整版 SproutEd.zip</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>下载 Windows 完整版 · 免 Docker</strong></a> ·
   <a href="#快速开始"><strong>快速开始</strong></a> ·
   <a href="https://github.com/Heng-gi/SproutEd/releases/latest">最新版本</a> ·
   <a href="./LICENSE">MIT</a>
@@ -24,7 +24,17 @@ https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
 ## 快速开始
 
-[**下载完整版 SproutEd.zip**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) 并解压。包内包含前端、Node.js 后端、数据库初始化脚本，以及 Windows、macOS 和 Linux 的启动脚本。
+### Windows x64 · 解压即用
+
+1. [**下载 Windows 完整版**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip)，选择「全部解压」，双击 `Start-SproutEd.bat`。包内自带前端、后端、Node.js、嵌入式 PostgreSQL（PGlite）、向量检索和 Office 转换器。
+2. 浏览器会自动打开。注册本机账号，在「设置 → AI 模型 → 对话模型」接入自己的模型。安装包不含模型或密钥。
+3. 使用时保留启动窗口，退出时回到窗口按回车。升级前先退出，再解压新版到新目录。
+
+默认地址为 http://127.0.0.1:8176/，端口被占用时以窗口显示为准。账号、文件和设置保存在 `%LOCALAPPDATA%\SproutEd`，与 Docker 版分开。退出后可备份整个目录。
+
+### Docker · Windows、macOS 和 Linux
+
+[**下载 Docker 版 SproutEd.zip**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) 并解压。包内包含前端、Node.js 后端、数据库初始化脚本，以及 Windows、macOS 和 Linux 的启动脚本。
 
 **1. 启动 Docker。** 需要 Docker Compose v2 或更高版本。首次运行要联网下载依赖，Docker 会自动部署 PostgreSQL 17、pgvector 和用于 Office 文档分页预览的 LibreOffice。
 

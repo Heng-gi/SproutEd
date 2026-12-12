@@ -1,6 +1,7 @@
 .git
 .local
 node_modules
+scripts/windows/node_modules
 dist
 release
 promo-video

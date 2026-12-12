@@ -69,7 +69,9 @@ export async function connectPostgres(root: string, env: NodeJS.ProcessEnv): Pro
   if (connectionString && !["postgres:", "postgresql:"].includes(new URL(connectionString).protocol)) {
     throw new Error("POSTGRES_URL must use postgres:// or postgresql://.");
   }
-  const pool = new pg.Pool({
+  const pool: Pool = env.SPROUTED_EMBEDDED === "1"
+    ? await (await import(new URL("../scripts/windows/database.mjs", import.meta.url).href)).createPool(env.AILEARNER_DATA_DIR)
+    : new pg.Pool({
     ...(connectionString ? {connectionString} : {
       host: env.POSTGRES_HOST || "127.0.0.1",
       port: Number(env.POSTGRES_PORT || 5432),

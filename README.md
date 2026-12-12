@@ -12,7 +12,7 @@
 <p>SproutEd is a self-hosted AI study workspace. Read with your slides open, quiz yourself on your notes, and print an A4 study sheet.</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>Download SproutEd.zip</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>Download for Windows · No Docker</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="https://github.com/Heng-gi/SproutEd/releases/latest">Latest release</a> ·
   <a href="./LICENSE">MIT</a>
@@ -24,7 +24,17 @@ https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
 ## Quick start
 
-[**Download SproutEd.zip**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) and extract it. The ZIP includes the web app, Node.js server, database setup, and launchers for Windows, macOS, and Linux.
+### Windows x64 · No Docker required
+
+1. [**Download the Windows ZIP**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip), choose **Extract All**, then double-click `Start-SproutEd.bat`. The package includes the web app, Node.js server, embedded PostgreSQL (PGlite), vector search, and Office converter.
+2. When your browser opens, create a local account. Switch to English in the top bar and connect your own model under **Settings → AI models → Chat model**. Models and API keys are not included.
+3. Keep the console open while studying. Press Enter there to stop. To upgrade, stop the app and extract the new ZIP to a fresh folder.
+
+The app uses http://127.0.0.1:8176/ by default. If the port is busy, use the address shown in the console. Accounts, files, and settings live in `%LOCALAPPDATA%\SproutEd`, separate from Docker data. Back up that folder while the app is stopped.
+
+### Docker · Windows, macOS, and Linux
+
+[**Download the Docker ZIP**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) and extract it. The ZIP includes the web app, Node.js server, database setup, and launchers for Windows, macOS, and Linux.
 
 **1. Start Docker** with Compose v2 or later. The first run needs internet access to fetch dependencies. Docker sets up PostgreSQL 17 with pgvector and LibreOffice for paginated Office previews.
 

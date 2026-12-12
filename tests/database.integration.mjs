@@ -34,7 +34,7 @@ test("browser API and the PostgreSQL workspace", async (t) => {
           }))});
         }
         if (route.endsWith("/rerank")) return Response.json({results:body.documents.map((_, index) => ({index, relevance_score: index + 1}))});
-        if (body.messages?.[0]?.content?.startsWith("Build an exam cheat sheet"))
+        if (body.messages?.[0]?.content?.startsWith("Build a dense, real exam cheat sheet"))
           return Response.json({choices:[{message:{content:JSON.stringify({items:[{title:"SQL",text:"One row",source:1}]})}}]});
         return Response.json({choices:[{message:{content:"Test response"}}]});
       },

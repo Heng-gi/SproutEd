@@ -19,7 +19,7 @@ const types: Record<string, string> = {
   ".gz": "application/gzip",
   ".wasm": "application/wasm",
 };
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   const url = req.url || "/";
   if (url.startsWith("/api/")) return api(req, res);
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -48,5 +48,8 @@ const server = http.createServer(async (req, res) => {
 });
 const port = Number(process.env.PORT || 4175),
   host = process.env.HOST || "127.0.0.1";
-server.listen(port, host, () => console.log("SproutEd http://" + host + ":" + port));
+server.listen(port, host, () => {
+  const address = server.address();
+  if (address && typeof address !== "string") console.log("SproutEd http://" + host + ":" + address.port);
+});
 for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => server.close(() => pool.end()));

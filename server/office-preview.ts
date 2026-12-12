@@ -75,7 +75,9 @@ async function convert(original: string, type: string, target: string, publish: 
       '<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>' +
       '</oor:items>');
     const filter = type.startsWith("PPT") ? "impress_pdf_Export" : "writer_pdf_Export";
-    const outputMessage = await runConverter(await converterPath(), [
+    const outputMessage = process.env.SPROUTED_EMBEDDED === "1" && !process.env.AILEARNER_SOFFICE
+      ? await runConverter(process.execPath, [path.join(root, "scripts/windows/office.mjs"), input, output], scratch)
+      : await runConverter(await converterPath(), [
       "-env:UserInstallation=" + pathToFileURL(profile).href,
       "--headless", "--norestore", "--convert-to", "pdf:" + filter, "--outdir", scratch, input,
     ], scratch);
