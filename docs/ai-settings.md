@@ -14,8 +14,9 @@ Each model role can be tested independently through its real endpoint. One API k
 
 In the full-stack workspace, the Node.js backend proxies all model requests so providers do not need browser CORS configuration:
 
-- **Public HTTPS OpenAI-compatible services**: Paste the provider base URL, API key, and model ID, then click **Test & Save** (e.g., OpenAI, DeepSeek, SiliconFlow, Qwen/DashScope, OpenRouter, Azure, or custom gateways).
-- **Local / LAN models (Ollama, LM Studio, vLLM)**: When accessing SproutEd via `localhost` or a LAN IP, private addresses such as `http://127.0.0.1:11434/v1` (Ollama) or `http://192.168.1.20:1234/v1` (LM Studio) are supported directly.
+- **Hosted models.** Open **Chat model → Configure**, choose a provider, enter the model ID and any required key, then click **Test and save**. For a custom OpenAI-compatible provider, supply its API base URL as well.
+- **Local models.** Use an address reachable from the SproutEd server. With the native Ollama provider, use `http://127.0.0.1:11434` when both processes run on the same host. For LM Studio, use its OpenAI-compatible base URL, typically `http://127.0.0.1:1234/v1`.
+- **Docker Desktop.** Inside the app container, `localhost` points to the container itself. For a model running on your computer, use [Docker Desktop's host address](https://docs.docker.com/desktop/features/networking/networking-how-tos/), such as `http://host.docker.internal:11434` for Ollama. The model service must accept connections from Docker.
 - **Trusted reverse-proxy deployments**: Set `AILEARNER_AI_ALLOW_PRIVATE_NETWORK=1` in `.env` and restart the server to allow private-network model URLs behind your own domain.
 
 Outbound URLs are validated on the server to reject cloud metadata endpoints, link-local targets, and unsafe redirects.

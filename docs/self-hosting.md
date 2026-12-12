@@ -8,7 +8,11 @@ This guide covers self-hosting **SproutEd** with Docker Compose, external Postgr
 
 The official Docker stack bundles **Node.js 24**, **LibreOffice** (for PPT/PPTX/DOC/DOCX paged previews with CJK fonts), and **PostgreSQL 17 + `pgvector`**.
 
-1. Clone the repository (or extract a release archive from [GitHub Releases](../../releases)):
+For a first install, extract the **portable** ZIP from [GitHub Releases](https://github.com/Heng-gi/AILearner/releases/latest) and run `start-docker.bat` on Windows or `bash start-docker.sh` on macOS or Linux. The launcher creates `.env` with a random database password if the file is missing. Keep that file for future starts.
+
+For manual setup, follow these steps.
+
+1. From the repository root or extracted portable folder, copy the template if you do not already have a `.env` file.
 
    ```bash
    cp .env.example .env
@@ -26,7 +30,7 @@ The official Docker stack bundles **Node.js 24**, **LibreOffice** (for PPT/PPTX/
    - Default binding is `127.0.0.1:8175` (local loopback only). To expose on a LAN interface or change the port, configure `AILEARNER_BIND` and `AILEARNER_PORT` in `.env`.
    - Daily start/stop: `docker compose start` / `docker compose stop`.
 
-> **Tip:** To run with pre-built images from GitHub Container Registry instead of building locally, replace `build:` in `compose.yaml` with `image: ghcr.io/heng-gi/sprouted:latest`.
+> To use a published image, confirm you have access to the [SproutEd package](https://github.com/users/Heng-gi/packages/container/package/sprouted). Replace the entire `build` block under `app` in `compose.yaml` with `image: ghcr.io/heng-gi/sprouted:latest`.
 
 ---
 

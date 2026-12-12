@@ -2,157 +2,88 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./brand-assets/sprouted-lockup-bilingual-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="./brand-assets/sprouted-lockup-bilingual-light.svg" />
-  <img alt="学芽 · SproutEd" src="./brand-assets/sprouted-lockup-bilingual-light.svg" width="480" />
+  <img src="./brand-assets/sprouted-lockup-bilingual-light.svg" width="370" alt="SproutEd · 学芽" />
 </picture>
 
-<h3>面向整门课程的、紧贴原文的开源 AI 学习工作空间</h3>
+<p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
+
+<h3>在课件上划一句，问个明白。考前点一下高亮，接着上次的讨论。</h3>
+
+<p>学芽是可自托管的 AI 学习助手。读课件、追问、用笔记出题，最后整理成可打印的 A4 速查表。</p>
 
 <p>
-  <a href="./README.md">English</a> · <strong>简体中文</strong>
-</p>
-
-<p>
-  <a href="https://github.com/Heng-gi/AILearner/releases"><img src="https://img.shields.io/badge/Releases-下载压缩包-3CB084?style=flat-square&logo=github" alt="下载压缩包" /></a>
-  <a href="./compose.yaml"><img src="https://img.shields.io/badge/Docker-一键部署-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Compose" /></a>
-  <a href="./package.json"><img src="https://img.shields.io/badge/Node.js-22.18%2B-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 22.18+" /></a>
-  <a href="./db/postgres"><img src="https://img.shields.io/badge/PostgreSQL%2017-pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL 17 + pgvector" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-4C6694?style=flat-square" alt="MIT License" /></a>
-</p>
-
-<p>
-  <a href="#为什么做-sprouted学芽">产品定位</a> ·
-  <a href="#核心亮点">核心亮点</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="./docs/self-hosting.md">自托管指南</a> ·
-  <a href="./docs/ai-settings.md">AI 与 RAG 配置</a>
+  <a href="https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-offline-demo.zip"><strong>下载离线体验版</strong></a> ·
+  <a href="#用-docker-部署"><strong>Docker 部署</strong></a> ·
+  <a href="https://github.com/Heng-gi/AILearner/releases/latest">最新版本</a> ·
+  <a href="./LICENSE">MIT</a>
 </p>
 
 </div>
 
----
+https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
-**SproutEd（学芽）** 把零散的课件、PDF、笔记和习题整合进一个安静、连贯的课程学习空间。
+## 不用安装，先试一道题
 
-不需要在聊天框和讲义之间反复复制粘贴——你在课件或回答里划下的每一处高亮、批注、分支追问与练习题，都会牢牢锚定在原始页码上，随时可回溯、可沉淀。
+[下载离线体验包](https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-offline-demo.zip)，解压后用浏览器打开 `preview.html`。看示例课程无需注册，也不用配置数据库或 API 密钥。
 
-<!--
-  演示视频预留位：
-  1. 在 GitHub 网页编辑本文件时，直接将 .mp4 / .mov 拖入此处即可自动生成内嵌播放器；
-  2. 或将下方占位框替换为 Bilibili / YouTube 视频封面链接。
--->
-<div align="center">
-  <table>
-    <tr>
-      <td align="center" width="760" height="210">
-        <br />
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="./brand-assets/sprouted-icon-dark.svg" />
-          <source media="(prefers-color-scheme: light)" srcset="./brand-assets/sprouted-icon-light.svg" />
-          <img alt="SproutEd" src="./brand-assets/sprouted-icon-light.svg" width="52" />
-        </picture>
-        <br /><br />
-        <strong>演示视频 — 预留展位</strong>
-        <br />
-        <sub>用于展示完整学习闭环：双栏精读 → 划词分支追问 → 考前冲刺规划 → A4 速查表生成。</sub>
-        <br /><br />
-      </td>
-    </tr>
-  </table>
-</div>
+打开 **「数据库系统 · 示例」** 里的 **「示例问答 · 这条 SQL 会返回哪些行和列？」**。把 `SELECT name` 改成 `SELECT id, name`，查到的学生会变吗？点回答里的出处，跳回讲义，看看决定保留哪些学生的 `WHERE` 条件有没有变。
 
----
+## 从第一堂课到期末复习
 
-## 为什么做 SproutEd（学芽）？
+- **读到哪，问到哪。** 左边看 PDF、PPT、Word、图片、Markdown 或纯文本，右边对照回答。选中原文提问，再选中回答里没懂的一句，单独开个分支追问。
+- **点一下，找回当时的思路。** 点击课件高亮重看整段讨论，从回答里的引用跳回原页。记得概念却忘了在哪一讲？从知识图谱找回相关笔记和对话。
+- **用自己的笔记考自己。** 让 AI 根据笔记出题，也可以导入老师的习题，写完答案再看批改反馈。考前只剩几天时，按 1–30 天安排冲刺计划，每天都有对应的课件、笔记和练习。
+- **把重点带到一张 A4 上。** 选中定义或公式，点「加入速查表」。在预览里直接改内容、调栏数和字号，导出可打印的 A4 PDF。
 
-通用 AI 聊天适合单次问答，却很难陪你把一门十几周的硬核课程真正学透、或者高效冲刺期末考。
+## 用 Docker 部署
 
-| 传统 AI 聊天窗口 | **SproutEd（学芽）** |
-| :--- | :--- |
-| 单线长对话越聊越乱，想顺着某个细节深挖就打断主线 | **树状分支追问**，每一条讨论直接锚定到具体课件页码与原句 |
-| 换个窗口就失忆，反复重新上传课件、丢失学习脉络 | 基于 **PostgreSQL + `pgvector`** 的**课程级混合检索与学习记忆** |
-| 聊完就散，和刷题、复习、考前整理完全割裂 | **自动提取习题、AI 批改、一键生成可打印 A4 速查表**，全部回溯原页 |
-| 绑定单一云端服务，数据难以掌控 | **完全开源自托管**，自由接入公网模型或本地 Ollama / LM Studio |
+要保存自己的课程、账号和上传资料，请安装 **Docker 和 Docker Compose v2 或更高版本**。部署时会一并安装 PostgreSQL 17、pgvector 和用于 Office 文档分页预览的 LibreOffice。首次构建需要联网。
 
-```mermaid
-flowchart LR
-  A["1. 导入课程资料<br/>PDF · PPTX · DOCX · 图片"] --> B["2. 双栏精读与分支追问<br/>原页排版 · 高亮 · 批注"]
-  B --> C["3. 沉淀知识与记忆<br/>知识图谱 · 混合检索 RAG"]
-  C --> D["4. 刷题巩固与考前输出<br/>原页习题 · A4 速查表"]
-```
+**1. 获取项目。** [下载并解压完整部署包](https://github.com/Heng-gi/AILearner/releases/download/v1.0.1/SproutEd-v1.0.1-portable.zip)，或用 Git 克隆仓库。
 
----
-
-## 核心亮点
-
-- **双栏原版精读**：左边看 **PDF、PPT/PPTX、DOC/DOCX、Markdown、TXT 或图片**（保留原页排版与图表），右边同步 AI 对话，告别切屏。
-- **划词分支追问与原位标注**：选中课件或回答中的任意一段即可开启子分支追问、添加浅紫批注，点击高亮或引用编号一键跳回原页。
-- **对话式课程规划 & 1–30 天考前冲刺**：和 AI 讨论确定学习节奏后再生成计划，冲刺模式按天打包每日笔记、来源课件与配套习题。
-- **混合检索（Hybrid RAG）与课程记忆**：默认开箱即用关键词检索，配置 Embedding 后自动升级为 **`pgvector` 关键词 + 向量混合检索与重排序**，按课程沉淀知识图谱与薄弱点记忆。
-- **原页溯源刷题 & A4 速查表导出**：自动从课件中提取题目（内置中英文 OCR），支持主观题批改，并可本地实时预览与导出**多栏横版 A4 PDF 复习速查表**。
-- **自带模型与隐私可控**：**对话 / 向量 / 重排序**三类模型独立配置，支持 OpenAI 兼容服务及本地私有模型（Ollama、LM Studio、vLLM），密钥按账号服务端加密存储，支持随时导出全部数据。
-
----
-
-## 快速开始
-
-按你的使用场景任选一种方式：
-
-### 方式一：零安装离线体验（GitHub Releases 直接下载）
-
-前往 **[GitHub Releases](../../releases)** 下载 **`SproutEd-vX.Y.Z-offline-demo.zip`**，解压后直接双击 **`preview.html`** 即可在浏览器里体验完整界面，无需安装任何环境。
-
-### 方式二：Docker Compose 一键自托管（推荐）
-
-开箱内置 **SproutEd 后端与前端**、**PostgreSQL 17 + `pgvector`** 以及 **LibreOffice（含中文字体，支持 PPT/Word 分页预览）**：
-
-```bash
-git clone https://github.com/Heng-gi/AILearner.git sprouted
+```sh
+git clone --depth 1 https://github.com/Heng-gi/AILearner.git sprouted
 cd sprouted
-cp .env.example .env   # 编辑并填写 POSTGRES_PASSWORD
-docker compose up -d --build --wait
 ```
 
-浏览器打开 **`http://127.0.0.1:8175/`** 注册账号，进入「设置 → AI 模型」填好密钥即可开始学习。
+**2. 启动 Docker。** 在解压或克隆得到的项目目录里运行启动脚本。
 
-> **不想 `git clone`？** 可直接从 **[GitHub Releases](../../releases)** 下载 **`SproutEd-vX.Y.Z-portable.zip`**，解压后运行 `./start-docker.sh`（macOS/Linux）或双击 `start-docker.bat`（Windows）。发布新 Tag 时也会自动构建多架构镜像推送至 `ghcr.io/<owner>/sprouted:latest`。
+| 系统 | 启动方法 |
+| --- | --- |
+| Windows | 双击 `start-docker.bat` |
+| macOS / Linux | 在终端运行 `bash start-docker.sh` |
 
-### 方式三：本地 Node.js 启动（开发 / 免数据库预览）
+首次启动会生成随机数据库密码并写入 `.env`，请保留这个文件。如果目录里已有 `.env`，脚本会沿用它，请确认 `POSTGRES_PASSWORD` 已填写。
 
-需要 **Node.js `>= 22.18`**（推荐 Node 24 LTS）：
+**3. 打开 [学芽](http://127.0.0.1:8175/) 并注册账号。** 进入「设置 → AI 模型 → 对话模型 → 配置」，选好服务商，填写模型 ID 和所需的密钥，点击「测试并保存」。
 
-```bash
-# 免数据库快速预览（数据保存在本地浏览器）
+支持 OpenAI 兼容接口、DeepSeek，以及本地的 Ollama、LM Studio。只配对话模型就能用关键词检索，[向量模型和重排序](./docs/ai-settings.md)可按需开启。使用云端模型时，问题和相关课程片段会发送给所选服务商。
+
+<details>
+<summary>手动部署、修改端口和启动排查</summary>
+
+如需自行配置，首次启动前将 `.env.example` 复制为 `.env`，为 `POSTGRES_PASSWORD` 设置独立密码。然后在项目目录运行以下命令。
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+```
+
+- **检查服务。** 打开[健康检查页](http://127.0.0.1:8175/api/health)，应能看到 `ok` 和 `postgresql`。启动失败时用 `docker compose logs --tail=80 app postgres` 查看日志。
+- **端口被占用。** 在 `.env` 里添加 `AILEARNER_PORT=8176`，重新运行启动命令，访问 [8176 端口](http://127.0.0.1:8176/)。默认只允许本机访问。
+- **日常启停。** 用 `docker compose stop` 停止，`docker compose start` 恢复。迁移前请[同时备份数据库和上传文件](./docs/self-hosting.md#5-backup--restore)。
+
+</details>
+
+## 本地开发
+
+只体验浏览器版，安装 Node.js 22.18 或更高版本即可，推荐使用 Node.js 24。
+
+```sh
 npm ci
 npm run dev -- --host 127.0.0.1 --open "/?demo=1"
 ```
 
-```bash
-# 连接本机 PostgreSQL 17 + pgvector 完整版（在 .env 中填写 POSTGRES_URL）
-npm ci
-npm run dev -- --host 127.0.0.1 --open
-```
+运行 `npm test` 做单元测试，再依次运行 `npm run build` 和 `npm run test:sites` 验证构建产物。完整后端配置见 [Node.js 和 PostgreSQL 部署指南](./docs/self-hosting.md#2-local--bare-metal-nodejs--postgresql)。
 
-<details>
-<summary><strong>更多构建与分发命令</strong>（生产模式、本地打包 Release ZIP、静态站点 / Workers）</summary>
-
-```bash
-npm run build            # 服务端类型检查 + 构建生产前端与 Sites 产物
-npm start                # 启动生产 Node.js 服务
-npm run preview:build    # 重新生成单文件离线版 preview.html
-npm run package:release  # 本地一键打包 release/*.zip 与 SHA256SUMS.txt
-npm run test:sites       # 校验 Cloudflare Workers / Sites 产物
-```
-
-</details>
-
----
-
-## 技术栈与进阶文档
-
-- **技术栈**：React 19 · Vite 6 · Node.js & TypeScript · PostgreSQL 17 + `pgvector` · PDF.js · LibreOffice · Tesseract.js · PDFKit
-- **进阶文档**：[自托管、LibreOffice 与备份恢复指南](./docs/self-hosting.md) · [AI 模型接入、本地模型与 RAG 配置](./docs/ai-settings.md)
-
-## 开源协议
-
-基于 [MIT License](./LICENSE) 开源。
+[部署与备份](./docs/self-hosting.md) · [模型与检索配置](./docs/ai-settings.md) · [反馈问题](https://github.com/Heng-gi/AILearner/issues) · [MIT 开源协议](./LICENSE)
