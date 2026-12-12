@@ -12,9 +12,9 @@
 <p>SproutEd is a self-hosted AI study workspace. Read with your slides open, quiz yourself on your notes, and print an A4 study sheet.</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip"><strong>Download SproutEd.zip</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>Download SproutEd.zip</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
-  <a href="https://github.com/Heng-gi/AILearner/releases/latest">Latest release</a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest">Latest release</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
 ## Quick start
 
-[**Download SproutEd.zip**](https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip) and extract it. The ZIP includes the web app, Node.js server, database setup, and launchers for Windows, macOS, and Linux.
+[**Download SproutEd.zip**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) and extract it. The ZIP includes the web app, Node.js server, database setup, and launchers for Windows, macOS, and Linux.
 
 **1. Start Docker** with Compose v2 or later. The first run needs internet access to fetch dependencies. Docker sets up PostgreSQL 17 with pgvector and LibreOffice for paginated Office previews.
 
@@ -70,7 +70,7 @@ docker compose ps
 <summary>Run from source or develop locally</summary>
 
 ```sh
-git clone --depth 1 https://github.com/Heng-gi/AILearner.git sprouted
+git clone --depth 1 https://github.com/Heng-gi/SproutEd.git sprouted
 cd sprouted
 ```
 
@@ -85,4 +85,8 @@ Run `npm test` for unit tests, then `npm run build` and `npm run test:sites` to 
 
 </details>
 
-[Deployment and backups](./docs/self-hosting.md) · [Model setup](./docs/ai-settings.md) · [Report an issue](https://github.com/Heng-gi/AILearner/issues) · [MIT license](./LICENSE)
+## Acknowledgments
+
+SproutEd draws inspiration from [DeepTutor](https://github.com/HKUDS/DeepTutor) and [Hyperknow](https://www.hyperknow.io/). We thank both teams for their work on AI-assisted learning.
+
+[Deployment and backups](./docs/self-hosting.md) · [Model setup](./docs/ai-settings.md) · [Report an issue](https://github.com/Heng-gi/SproutEd/issues) · [MIT license](./LICENSE)

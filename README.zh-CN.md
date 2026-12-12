@@ -12,9 +12,9 @@
 <p>学芽是可自托管的 AI 学习助手。读课件、追问、用笔记出题，最后整理成可打印的 A4 速查表。</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip"><strong>下载完整版 SproutEd.zip</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>下载完整版 SproutEd.zip</strong></a> ·
   <a href="#快速开始"><strong>快速开始</strong></a> ·
-  <a href="https://github.com/Heng-gi/AILearner/releases/latest">最新版本</a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest">最新版本</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/b12326ae-c9fa-4600-8bd2-07bc8d51509c
 
 ## 快速开始
 
-[**下载完整版 SproutEd.zip**](https://github.com/Heng-gi/AILearner/releases/latest/download/SproutEd.zip) 并解压。包内包含前端、Node.js 后端、数据库初始化脚本，以及 Windows、macOS 和 Linux 的启动脚本。
+[**下载完整版 SproutEd.zip**](https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip) 并解压。包内包含前端、Node.js 后端、数据库初始化脚本，以及 Windows、macOS 和 Linux 的启动脚本。
 
 **1. 启动 Docker。** 需要 Docker Compose v2 或更高版本。首次运行要联网下载依赖，Docker 会自动部署 PostgreSQL 17、pgvector 和用于 Office 文档分页预览的 LibreOffice。
 
@@ -70,7 +70,7 @@ docker compose ps
 <summary>从源码启动与本地开发</summary>
 
 ```sh
-git clone --depth 1 https://github.com/Heng-gi/AILearner.git sprouted
+git clone --depth 1 https://github.com/Heng-gi/SproutEd.git sprouted
 cd sprouted
 ```
 
@@ -85,4 +85,8 @@ npm run dev -- --host 127.0.0.1 --open
 
 </details>
 
-[部署与备份](./docs/self-hosting.md) · [模型与检索配置](./docs/ai-settings.md) · [反馈问题](https://github.com/Heng-gi/AILearner/issues) · [MIT 开源协议](./LICENSE)
+## 参考与致谢
+
+学芽的设计参考了开源项目 [DeepTutor](https://github.com/HKUDS/DeepTutor) 和 AI 学习平台 [Hyperknow](https://www.hyperknow.io/)。感谢两个团队在 AI 辅助学习方面的探索。
+
+[部署与备份](./docs/self-hosting.md) · [模型与检索配置](./docs/ai-settings.md) · [反馈问题](https://github.com/Heng-gi/SproutEd/issues) · [MIT 开源协议](./LICENSE)
