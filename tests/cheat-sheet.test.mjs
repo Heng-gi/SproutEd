@@ -174,8 +174,12 @@ test("parallel batches retain citation order, report completed documents and res
     calls.push(i);
     peak=Math.max(peak,++active);
     try {
-      await new Promise(resolve=>setTimeout(resolve,i===1?1:3));
-      if(i===1 && rateLimited) throw Object.assign(new Error("429"),{status:429});
+      // Start all four workers, then report the rate limit before any success.
+      if(i===1 && rateLimited) {
+        await Promise.resolve();
+        throw Object.assign(new Error("429"),{status:429});
+      }
+      await new Promise(resolve=>setImmediate(resolve));
       return JSON.stringify({items:[{source:1,title:String(i),text:"topic "+i}]});
     } finally {active--;}
   };

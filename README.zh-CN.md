@@ -12,9 +12,11 @@
 <p>学芽是可自托管的 AI 学习助手。读课件、追问、用笔记出题，最后整理成可打印的 A4 速查表。</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>下载 Windows 完整版 · 免 Docker</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>下载 Windows x64 完整版 · 免 Docker</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>下载 Docker 版 ZIP</strong></a> ·
   <a href="#快速开始"><strong>快速开始</strong></a> ·
   <a href="https://github.com/Heng-gi/SproutEd/releases/latest">最新版本</a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SHA256SUMS.txt">SHA-256 校验值</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
 

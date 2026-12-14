@@ -150,7 +150,8 @@ import { WorkspaceSettings } from "./WorkspaceSettings";
 import { PageHeading } from "./PageHeading";
 import {emptyAI, selectedModel} from "./modelSettings";
 import {askWorkspaceModel} from "./workspaceAI";
-import { SidebarResizeHandle, SidebarSections, readSidebarWidth, useSidebarExpansion } from "./SidebarResizeHandle";
+import { SidebarResizeHandle, readSidebarWidth, useSidebarExpansion } from "./SidebarResizeHandle";
+import { RecentItems, RecentHistory, WorkspacePath } from "./WorkspaceNavigation";
 import { recentCourseItems } from "./recentCourseItems.js";
 import { NotePreview } from "./NotePreview";
 import { AttachmentPicker } from "./AttachmentPicker";
@@ -300,7 +301,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
   const [trashTab, setTrashTab] = useState("Trash");
   const [trashSelection, setTrashSelection] = useState(() => new Set());
   const selectTrash = useRef(null);
-  const [expanded, setExpanded] = useSidebarExpansion();
+  const [expanded, setExpanded, drawer] = useSidebarExpansion();
   const [recentFolded, setRecentFolded] = useState(false);
   const [recentScope, setRecentScope] = useState(null);
   const [showReadingTree, setShowReadingTree] = useState(true);
@@ -489,7 +490,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     (route !== "courses" && nav.some(([path]) => path === route));
   const showCourseGuide = coursePage && !c;
   const globalRecent = route === "home" || route === "courses" || (route === "workspace" && recentScope === null);
-  const sidebarRecent = !expanded ? []
+  const sidebarRecent = !expanded && modal?.type !== "recent" ? []
     : globalRecent
       ? recentCourseItems(db.recent, null, libraryDocuments, db.chats.filter(chat=>activeCourseIds.has(chat.course)))
       : coursePage && c ? recentCourseItems(db.recent, c.id, docs, chats) : [];
@@ -1101,6 +1102,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     SM("chat");
     SFocus("split");
     go("workspace");
+  }
+  function openRecent({item, isChat}) {
+    if (isChat) openChat(item.id);
+    else openDoc(item.id, undefined, {resume:false});
+    setRecentScope(globalRecent ? null : item.course);
   }
   function openHighlight(ids) {
     SS(null);
@@ -3129,10 +3135,8 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
       remove={(items, set) => M({type:"remove-exercises", items, set})}/>;
   }
   function workspace() {
-    const ancestors = path(chat);
-    const leftOptions = ancestors.slice(0, -1).filter(node => chats.some(item => item.id === node.id));
+    const leftOptions = workspaceBranch.slice(0, -1);
     if (parent && !leftOptions.some(node => node.id === parent.id)) leftOptions.push(parent);
-    const rootDocument = docs.find(d => d.id === docId);
     const siblingsOf = node => {
       if (!node) return [];
       const list = chats.filter(t => t.doc === node.doc && (t.parent || null) === (node.parent || null));
@@ -3175,30 +3179,6 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
     };
     return (
       <div className={"workspace focus-" + focus + " mobile-" + mobile} data-motion={motion}>
-        {ancestors.length>0 && <div className="workspace-path">
-          <button
-            onClick={() => {
-              if (docId) { openDoc(docId); return; }
-              C(chats.find((t) => !t.doc && !t.parent)?.id);
-              SFocus("split");
-            }}
-          >
-            {rootDocument?.name || tr("Course Assistant")}
-          </button>
-          {ancestors.map((t, i) => (
-            <React.Fragment key={t.id}>
-              <I name="ChevronRight" size={15} />
-              <button
-                className={i === ancestors.length - 1 ? "current" : ""}
-                onClick={() => C(t.id)}
-              >
-                {display(t, "title")}
-              </button>
-            </React.Fragment>
-          ))}
-          <span className="grow" />
-
-        </div>}
         <div className="mobile-switch">
           <button
             aria-pressed={mobile === "document"} className={mobile === "document" ? "active" : ""}
@@ -3216,7 +3196,7 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
         <div className="split-workspace" ref={split} style={{ "--split": splitPct + "%" }}>
           <section className="reader-panel">
             <div className="panel-head">
-              {parent ? <PeerTabs nodes={siblingsOf(parent)} current={parent} onChoose={chooseParent}/> : <span>{doc?.name || tr("Sources")}</span>}
+              {parent ? <PeerTabs nodes={siblingsOf(parent)} current={parent} onChoose={chooseParent}/> : <span title={doc?.name}>{doc?.name || tr("Sources")}</span>}
               <div>
                 {(sourceView?.doc || (parent && rootDocument) || leftOptions.length > 0) && <div className="source-switch">
                   {sourceView?.doc ? <button className="source-toggle" onClick={() => {setSourceView(null); SS(null);}}>
@@ -3248,11 +3228,11 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
                     onClick={() => setReaderMarginPref(!readerMarginOpen)}
                   />
                 )}
-                <IB
+                {!parent && <IB
                   name="ListTree"
-                  disabled={!doc || !!parent} label={tr("Document outline")}
+                  disabled={!doc} label={tr("Document outline")}
                   onClick={() => M({ type: "outline" })}
-                />
+                />}
                 <IB
                   name={focus === "document" ? "Minimize2" : "Maximize2"}
                   label={tr("Maximize source panel")}
@@ -4297,6 +4277,9 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           M(null); notify("Questions removed");
         }}>{tr("Delete")}</B></div>
       </>;
+    } else if (type === "recent") {
+      title = tr("Recently opened");
+      body = <RecentHistory rows={sidebarRecent} courses={activeCourses} onOpen={openRecent}/>;
     } else if (type === "search") {
       title = modal.scope ? tr("Search this course") : tr("Search your workspace");
       body = <WorkspaceSearch user={client?.user} restore={(kind,id) => update(s => { if (kind === "knowledge") restoreItems(s,"courses",s.knowledge.find(k=>k.id===id).course); else restoreItems(s,kind,id); })} db={db} courseId={modal.scope ? c?.id : null}
@@ -4624,59 +4607,33 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
           : nav.find((n) => n[0] === route)?.[2] ||
             { overview: "Overview", settings: "Settings", trash: "Archive & Trash" }[route] ||
             "My workspace";
-  const currentNav = route === "workspace" ? "documents" : ["overview","summary"].includes(route) ? "courses" : route;
+  const inReader = route === "workspace" && !!c;
+  const workspaceBranch = inReader ? path(chat).filter(node => !node.trash && !node.archived && node.course === c.id) : [];
+  const currentNav = inReader ? (chat ? "conversations" : "documents") : ["overview","summary"].includes(route) ? "courses" : route;
   function railLabel(key, values) {
     const label = tr(key, values);
     return {"aria-label": label, "data-rail-tip": expanded ? undefined : label, title: undefined};
   }
-  const readerSidebar = expanded && c && route === "workspace";
-  const recentPanel = (sidebarRecent.length > 0 || readerSidebar) && (
-    <section id="rail-recent" className="rail-recent" aria-label={tr("Recently opened")}>
-      <button className="rail-recent-toggle" aria-expanded={!recentFolded} aria-controls="rail-recent-items"
-        onClick={() => setRecentFolded(value => !value)}>
-        <span>{tr("Recently opened")}</span>
-        <I name={recentFolded ? "ChevronRight" : "ChevronDown"} size={16} />
-      </button>
-      <div id="rail-recent-items" className="rail-recent-items" hidden={recentFolded}>
-        {sidebarRecent.map(({item, isChat}) => {
-          const title = (isChat ? display(item, "title") : item.name) || tr("Untitled");
-          return <button key={(isChat ? "chat/" : "doc/") + item.id} title={title}
-            aria-current={readerSidebar && (isChat ? chatId === item.id : !chatId && docId === item.id) ? "page" : undefined}
-            onClick={() => {
-              if (isChat) openChat(item.id);
-              else openDoc(item.id, undefined, {resume:false});
-              setRecentScope(globalRecent ? null : item.course);
-              setShowReadingTree(false);
-            }}>
-            <I name={isChat ? "MessageCircle" : "FileText"} size={17} />
-            <span>{title}</span>
-          </button>;
-        })}
-      </div>
-      {readerSidebar && <>
-        <button className="rail-recent-toggle" aria-expanded={showReadingTree}
-          onClick={() => setShowReadingTree(value => !value)}>
-          <span>{tr("Course materials")}</span>
-          <I name={showReadingTree ? "ChevronDown" : "ChevronRight"} size={16}/>
-        </button>
-        {showReadingTree && <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
-          selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat}/>}
-      </>}
-    </section>
-  );
+  const readerSidebar = expanded && inReader;
+  const rootDocument = inReader && docs.find(item => item.id === docId);
   return (
     <div className={"app " + (expanded ? "nav-expanded" : "")} style={{"--sidebar-width": sidebarWidth + "px"}}>
-      <aside className="sidebar">
+      {drawer && expanded && <button className="drawer-shade" tabIndex={-1} aria-hidden="true"
+        onClick={() => setExpanded(false)}/>}
+      <aside className="sidebar" onKeyDown={event => {
+        if (drawer && expanded && event.key === "Escape") setExpanded(false);
+      }}>
         <div className="sidebar-header">
           <button className="brand" {...railLabel("My workspace")} onClick={() => go("home")}>
             <span role="img" aria-label="SproutEd" className="brand-mark" style={{"--brand-image-light": 'url("' + brandLogoLight + '")', "--brand-image-dark": 'url("' + brandLogoDark + '")'}} />
             {expanded && <strong>SproutEd</strong>}
           </button>
           <IB name={expanded ? "PanelLeftClose" : "PanelLeftOpen"} label={tr("Toggle navigation")}
+            aria-expanded={expanded}
             {...railLabel(expanded ? "Collapse sidebar" : "Expand sidebar")} onClick={() => setExpanded(!expanded)} />
         </div>
-        <SidebarSections recent={recentPanel} folded={recentFolded && !readerSidebar}>
-          <nav>
+        <div className="sidebar-sections">
+          <nav aria-label={tr("Main navigation")}>
             <button
               className={route === "home" ? "active" : ""}
               onClick={() => go("home")}
@@ -4686,7 +4643,6 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               <I name="House" />
               <span>{tr("Home")}</span>
             </button>
-            <div className="nav-divider" />
             {nav.map(([r, icon, label]) => (
               <button key={r} {...railLabel(label)}
                 className={currentNav === r ? "active" : ""}
@@ -4697,7 +4653,21 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
               </button>
             ))}
           </nav>
-        </SidebarSections>
+          {expanded && sidebarRecent.length > 0 && <RecentItems rows={sidebarRecent}
+            folded={recentFolded} onToggle={() => setRecentFolded(value => !value)}
+            onViewAll={() => M({type:"recent"})} onOpen={openRecent}
+            currentDoc={inReader && !chatId ? docId : null} currentChat={inReader ? chatId : null}/>}
+          {readerSidebar && <>
+            <div className="rail-heading">
+              <button aria-expanded={showReadingTree} aria-controls={showReadingTree ? "reading-tree" : undefined}
+                onClick={() => setShowReadingTree(value => !value)}>
+                <I name="ChevronRight" size={14}/><span>{tr("Course materials")}</span>
+              </button>
+            </div>
+            {showReadingTree && <ReadingTree docs={docs} chats={chats} docId={docId} chatId={pendingChat ? pendingChat.parent : chatId}
+              selectionVersion={treeSelectionVersion} openDoc={id => openDoc(id, undefined, {resume:false})} openChat={openChat}/>}
+          </>}
+        </div>
         <div className="sidebar-bottom">
           <button
             {...railLabel("Archive & Trash")}
@@ -4708,42 +4678,50 @@ export function App({initialWorkspace,client,username,onChangeUsername,onChangeP
             <I name="Archive" />
             <span>{tr("Archive & Trash")}</span>
           </button>
-          <button
-            {...railLabel("Settings")}
-            aria-current={route === "settings" || route === modelSettingsRoute ? "page" : undefined}
-            onClick={() => go("settings")}
-            className={route === "settings" || route === modelSettingsRoute ? "active" : ""}
-          >
-            <I name="Settings2" />
-            <span>{tr("Settings")}</span>
-          </button>
           {client ? <button className="rail-account" onClick={() => M({type:"account"})}
             aria-haspopup="dialog" {...railLabel("Account · {username}", {username})}>
             <CircleUserRound size={20} strokeWidth={1.7} aria-hidden="true"/>
             <span dir="auto">{username}</span>
-          </button> : <div className="avatar">W</div>}
+          </button> : <div className="rail-demo"><span className="avatar">W</span>{expanded && tr("Workspace")}</div>}
+          <button
+            {...railLabel("Settings")} title={expanded ? tr("Settings") : undefined}
+            aria-current={route === "settings" || route === modelSettingsRoute ? "page" : undefined}
+            onClick={() => go("settings")}
+            className={"rail-settings" + (route === "settings" || route === modelSettingsRoute ? " active" : "")}
+          >
+            <I name="Settings2" />
+          </button>
         </div>
       </aside>
       {expanded && <SidebarResizeHandle width={sidebarWidth} setWidth={setSidebarWidth}/>}
-      <div className="app-main">
-        <header className="topbar">
+      <div className="app-main" inert={drawer && expanded}>
+        <header className={"topbar" + (inReader ? " reader-topbar" : "")}>
           <div className="top-context">
             {coursePage && c ? (
               <>
                 <button
                   className="course-switch"
+                  title={display(c, "name")}
+                  aria-haspopup="dialog"
                   onClick={() => M({ type: "course-switch" })}
                 >
+                  {inReader && <I name={c.icon || "BookOpen"} size={17}/>}
                   <span>{display(c, "name")}</span>
                   <I name="ChevronDown" size={16} />
                 </button>
-                <I name="ChevronRight" size={16} />
+                {!inReader && <I name="ChevronRight" size={16} />}
               </>
             ) : (
               <I name="BookOpen" size={20} />
             )}
-            <span>{route === "home" ? "SproutEd" : tr(title)}</span>
+            {!inReader && <span>{route === "home" ? "SproutEd" : tr(title)}</span>}
           </div>
+          {inReader && <WorkspacePath key={chat?.id || docId} document={rootDocument} branch={workspaceBranch}
+            onSource={() => {
+              if (rootDocument) openDoc(rootDocument.id, undefined, {resume:false});
+              else { go("conversations"); F("Course"); }
+            }}
+            onChoose={openChat}/>}
           <div className="top-actions">
             <button className="language-toggle" onClick={toggleLanguage}
               aria-label={language === "zh" ? "Switch to English" : "切换到中文"}

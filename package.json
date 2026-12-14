@@ -1,6 +1,6 @@
 {
   "name": "sprouted",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "SproutEd — Source-anchored AI study workspace for course reading, branching discussions, hybrid RAG, and grounded practice.",
   "license": "MIT",
   "private": true,

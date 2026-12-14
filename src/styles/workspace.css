@@ -18,49 +18,210 @@
   background: var(--app-bg);
 }
 
-/* Breadcrumb Path Bar */
-.workspace-path {
-  height: 46px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--line);
+/* Keep the course selector and path on one line while there is room. */
+.topbar.reader-topbar {
+  position: relative;
+  z-index: 1;
+  height: 60px;
+  padding-inline: clamp(12px, 1.5vw, 24px);
+  gap: 14px;
   background: var(--bg);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 22px;
-  overflow: auto;
-  scrollbar-width: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-.workspace-path::-webkit-scrollbar {
+.reader-topbar .top-context {
+  flex: none;
+  max-width: 22%;
+  border-right: 1px solid var(--line-strong);
+  padding-right: 10px;
+}
+
+.reader-topbar .course-switch {
+  padding: 5px 7px;
+  margin-left: -7px;
+  gap: 7px;
+  border-radius: 7px;
+  font-size: .875rem;
+}
+
+.reader-topbar .course-switch svg {
+  color: var(--muted);
+}
+
+.reader-topbar .top-actions {
+  flex: none;
+  gap: 4px;
+}
+
+.reader-topbar .top-actions button {
+  min-height: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow: none;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.reader-topbar .top-actions button:hover {
+  background: var(--surface);
+}
+
+.reader-topbar .search-launch {
+  width: 35px;
+  padding: 0;
+}
+
+.reader-topbar .search-launch span {
   display: none;
 }
 
-.workspace-path button {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--muted);
-  white-space: nowrap;
-  padding: 4px 8px;
-  border-radius: var(--radius-xs);
-  max-width: 24ch;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  flex-shrink: 0;
+.workspace-path {
+  position: relative;
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .84375rem;
+  line-height: 1.45;
 }
 
-.workspace-path button:hover {
+.workspace-path > div,
+.workspace-path button,
+.path-menu > [aria-current] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.workspace-path button {
+  padding: 6px;
+  border-radius: 6px;
+  color: var(--ink-2);
+}
+
+.workspace-path button:hover,
+.workspace-path button[aria-expanded="true"] {
   background: var(--surface);
   color: var(--fg);
 }
 
-.workspace-path button.current {
+.workspace-path svg {
+  color: var(--muted);
+}
+
+.workspace-path :is(button, .path-current) span {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.workspace-path .path-origin {
+  max-width: 45%;
+  margin-left: -6px;
+}
+
+.workspace-path:has(.path-parent) .path-origin {
+  max-width: 36%;
+}
+
+.workspace-path .path-parent {
+  max-width: 26%;
+}
+
+.workspace-path .path-more {
+  display: none;
+  flex: none;
+}
+
+.workspace-path .path-more.deep {
+  display: flex;
+}
+
+.path-more > button {
+  background: var(--surface);
+  padding: 4px 6px;
+}
+
+.path-more > button:hover {
+  background: var(--soft);
+}
+
+.workspace-path .path-current {
+  flex: 1 0 30%;
+  padding-inline-start: 5px;
   color: var(--fg);
+  font-weight: 600;
+  font-size: .90625rem;
+}
+
+.workspace-path .path-current svg {
+  color: var(--brand-hover);
+}
+
+.path-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: clamp(230px, 100%, 380px);
+  max-height: min(60dvh, 460px);
+  padding: 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-md);
+}
+
+.path-menu strong {
+  display: block;
+  padding: 5px 9px;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.path-menu > :is(button, [aria-current]) {
+  width: 100%;
+  padding: 9px;
+  gap: 10px;
+  border-radius: 7px;
+  text-align: start;
+}
+
+.workspace-path .path-menu :is(button, [aria-current]) span {
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.path-menu > [aria-current] {
+  color: var(--fg);
+  background: var(--brand-soft);
   font-weight: 600;
 }
 
-.workspace-path > svg {
-  color: var(--faint);
+@container (max-width: 690px) {
+  .workspace-path .path-parent {
+    display: none;
+  }
+  .workspace-path .path-more.nested {
+    display: flex;
+  }
+}
+
+@container (max-width: 410px) {
+  .workspace-path .path-origin {
+    display: none;
+  }
+  .workspace-path .path-more {
+    display: flex;
+  }
 }
 
 .demo-label {
@@ -133,7 +294,7 @@
 }
 
 .panel-head {
-  height: 58px;
+  height: 50px;
   flex-shrink: 0;
   min-width: 0;
   padding-inline: clamp(10px, 1.4vw, 22px);
@@ -146,7 +307,7 @@
 }
 
 .panel-head > span {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1912,7 +2073,7 @@ mark.is-margin-hover {
 .history-drawer {
   position: absolute;
   right: 0;
-  top: 46px;
+  top: 0;
   bottom: 0;
   width: 420px;
   max-width: 100%;
@@ -2003,13 +2164,16 @@ mark.is-margin-hover {
   }
 }
 
+.drawer-shade {
+  display: none;
+}
+
 @media (max-width: 760px) {
   :root {
     --rail: 58px;
   }
-  .sidebar {
-    padding: 16px 6px;
-    gap: 10px;
+  .app:not(.nav-expanded) .sidebar {
+    padding: 0 6px 6px;
   }
   .sidebar nav button,
   .sidebar-bottom > button {
@@ -2138,17 +2302,44 @@ mark.is-margin-hover {
     z-index: 12;
     box-shadow: var(--shadow-lg);
   }
+  .drawer-shade {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+  }
+  .drawer-shade, .drawer-shade:hover {
+    background: rgba(15, 23, 42, .2);
+  }
   .nav-expanded .app-main {
     margin-left: 58px;
   }
-  .workspace-path {
-    padding: 0 12px;
-    gap: 6px;
-    height: 42px;
+  .topbar.reader-topbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 1px 6px;
+    height: auto;
+    padding-block: 6px;
   }
-  .workspace-path button {
-    font-size: 0.72rem;
-    max-width: 14ch;
+  .reader-topbar .top-context {
+    max-width: 100%;
+    border: 0;
+    padding-right: 0;
+  }
+  .reader-topbar .course-switch {
+    max-width: 100%;
+  }
+  .reader-topbar .top-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .workspace-path {
+    grid-column: 1 / -1;
+    min-height: 34px;
+  }
+  .workspace-path .path-current {
+    font-size: .875rem;
+    padding-left: 0;
   }
   .demo-label {
     display: none;
@@ -2221,7 +2412,7 @@ mark.is-margin-hover {
     bottom: 16px;
   }
   .history-drawer {
-    top: 42px;
+    top: 44px;
     width: 100%;
   }
   .selection-menu {
@@ -2430,8 +2621,5 @@ mark.is-margin-hover {
 main:has(> .page:not(.home-page)),
 .workspace .chat-scroll, .workspace .reader-scroll {
   background-color: color-mix(in srgb, var(--accent, var(--brand)) 6%, var(--bg));
-}
-.workspace .panel-head, .workspace .workspace-path {
-  background-color: color-mix(in srgb, var(--accent, var(--brand)) 9%, var(--bg));
 }
 .selection-menu > button { flex-shrink: 0; }

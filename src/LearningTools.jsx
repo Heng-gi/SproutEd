@@ -27,7 +27,7 @@ export function PeerTabs({nodes,current,onChoose}) {
     if (rect.right > bounds.right) strip.scrollLeft += (rect.right - bounds.right) / zoom;
     else if (rect.left < bounds.left) strip.scrollLeft += (rect.left - bounds.left) / zoom;
   }, [current?.id, nodes.length]);
-  if(nodes.length < 2) return <span>{display(current,"title") || t("New conversation")}</span>;
+  if(nodes.length < 2) return <span title={display(current,"title")}>{display(current,"title") || t("New conversation")}</span>;
   return <div className="peer-tabs" role="group" aria-label={t("Switch branch")}>{nodes.map(node =>
     <button key={node.id} ref={node.id===current.id ? active : null} title={display(node,"title")}
       aria-pressed={node.id===current.id} onClick={()=>onChoose(node)}>{display(node,"title")}</button>
@@ -40,7 +40,6 @@ export function ReadingTree({docs, chats, docId, chatId, selectionVersion, openD
   const {display, t} = useLanguage();
   const [manualExpansion, setManualExpansion] = useState(null);
   const tree = useRef(null);
-  const heading = useRef(null);
   const activeRow = useRef(null);
   const byId = new Map(chats.map(chat => [chat.id, chat]));
   const visibleDocs = new Set(docs.map(doc => doc.id));
@@ -73,14 +72,25 @@ export function ReadingTree({docs, chats, docId, chatId, selectionVersion, openD
 
   useLayoutEffect(() => {
     const container = tree.current;
-    const row = activeRow.current;
-    if (!container || !row) return;
-    const viewport = container.getBoundingClientRect();
-    const zoom = workspaceZoom();
-    const visibleTop = viewport.top + heading.current.getBoundingClientRect().height;
-    const bounds = row.getBoundingClientRect();
-    if (bounds.top < visibleTop) container.scrollTop += (bounds.top - visibleTop) / zoom;
-    else if (bounds.bottom > viewport.bottom) container.scrollTop += (bounds.bottom - viewport.bottom) / zoom;
+    if (!container) return;
+    function revealSelection() {
+      const row = activeRow.current;
+      if (!row || container.scrollHeight <= container.clientHeight) return;
+      const viewport = container.getBoundingClientRect();
+      const bounds = row.getBoundingClientRect();
+      if (!bounds.height) return;
+      const zoom = workspaceZoom();
+      if (bounds.top < viewport.top) container.scrollTop += (bounds.top - viewport.top) / zoom;
+      else if (bounds.bottom > viewport.bottom) {
+        // Start with a complete row, even when the tree fits a fractional number of rows.
+        const rows = Math.max(1, Math.floor(viewport.height / bounds.height));
+        container.scrollTop += (bounds.bottom - viewport.top - rows * bounds.height) / zoom;
+      }
+    }
+    revealSelection();
+    const observer = new ResizeObserver(revealSelection);
+    observer.observe(container);
+    return () => observer.disconnect();
   }, [selection]);
 
   function entry({id, label, parents, icon: Icon, kind, selected, choose, seen}) {
@@ -112,7 +122,6 @@ export function ReadingTree({docs, chats, docId, chatId, selectionVersion, openD
   }
 
   return <section id="reading-tree" className="reading-tree" ref={tree} aria-label={t("Course materials")}>
-    <strong ref={heading}>{t("Course materials")}</strong>
     <ul>{docs.map(doc => entry({
       id: doc.id, label: doc.name, parents: [], kind: "document", icon: FileText, seen: new Set(),
       selected: doc.id === docId && !active, choose: () => openDoc(doc.id),

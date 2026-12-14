@@ -12,9 +12,11 @@
 <p>SproutEd is a self-hosted AI study workspace. Read with your slides open, quiz yourself on your notes, and print an A4 study sheet.</p>
 
 <p>
-  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>Download for Windows · No Docker</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd-Windows-x64.zip"><strong>Windows x64 ZIP · No Docker</strong></a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SproutEd.zip"><strong>Docker ZIP</strong></a> ·
   <a href="#quick-start"><strong>Quick start</strong></a> ·
   <a href="https://github.com/Heng-gi/SproutEd/releases/latest">Latest release</a> ·
+  <a href="https://github.com/Heng-gi/SproutEd/releases/latest/download/SHA256SUMS.txt">SHA-256</a> ·
   <a href="./LICENSE">MIT</a>
 </p>
 
